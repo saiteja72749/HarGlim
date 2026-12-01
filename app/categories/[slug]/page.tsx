@@ -4,7 +4,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/ui/navigation-link';
 import { motion } from 'framer-motion';
 import { ChevronRight, BookOpen } from 'lucide-react';
 import { CompactBookCard } from '@/components/books/book-card';
@@ -44,8 +44,8 @@ export default function CategoryDetailPage() {
         else if (sortBy === "bestseller") sortParam = "bestseller";
 
         const [catRes, booksRes] = await Promise.all([
-          api.get(`/categories/${encodeURIComponent(slug)}`, { cache: "no-store" }),
-          api.get(`/categories/${encodeURIComponent(slug)}/books`, { params: { sort: sortParam, page, limit: 24 }, cache: "no-store" }),
+          api.get(`/categories/${encodeURIComponent(slug)}`, { cache: "no-store", publicRead: true }),
+          api.get(`/categories/${encodeURIComponent(slug)}/books`, { params: { sort: sortParam, page, limit: 24 }, cache: "no-store", publicRead: true }),
         ]);
         
         const catData = catRes?.data?.data || catRes?.data;

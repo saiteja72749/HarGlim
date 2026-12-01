@@ -110,7 +110,7 @@ export function GoogleLoginButton({
 
     try {
       // Backend Contract: Only send { credential }
-      const { data } = await api.post("/auth/google", { credential });
+      const { data } = await api.post("/auth/google", { credential }, { publicRead: true });
 
       const authData = data?.data || data;
       const { user, token, refreshToken, refreshTokenExpiresAt } = authData;

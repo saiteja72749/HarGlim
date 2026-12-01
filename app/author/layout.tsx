@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { usePathname } from "next/navigation";
 import { BarChart3, BookOpen, CircleDollarSign, FilePlus2, FileText, LayoutDashboard, Menu, UserCircle } from "lucide-react";
 import { AuthGuard } from "@/components/auth/auth-guard";

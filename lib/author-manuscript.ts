@@ -3,13 +3,12 @@ import { getSafeExternalUrl } from "@/lib/utils";
 import { record, UnconfirmedWriteError } from "@/lib/api-error";
 import { getAuthorBookStage } from "@/lib/author-book-status";
 import type { components } from "@/types/openapi.generated";
+import { fetchAuthorBook } from '@/lib/author-books';
 
 export async function verifyAuthorBookLanguage(bookId: string, language: string) {
   try {
-    const { data } = await api.get(`/authors/me/books/${encodeURIComponent(bookId)}`, { cache: "no-store" });
-    const payload = record(record(data).data ?? data);
-    const book = record(payload.book ?? payload);
-    if ((book._id ?? book.id) === bookId && book.language === language) return;
+    const book = await fetchAuthorBook(bookId);
+    if (book.language === language) return;
   } catch (cause) {
     throw new UnconfirmedWriteError("The draft was acknowledged, but its language could not be checked. Review the saved draft before continuing.", { cause });
   }

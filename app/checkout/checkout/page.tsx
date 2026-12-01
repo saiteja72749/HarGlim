@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { Button } from "@/components/ui/button";
@@ -79,20 +79,22 @@ function CheckoutForm() {
 
   const name = user?.name || "";
   const email = user?.email || "";
+  const needsShippingAddress = hydrated && items.length > 0 && !createdId && !recoverOrder && !order;
   useEffect(() => {
-    let current = true;
-    fetchSavedAddresses().then((list) => {
-      if (!current) return;
+    if (!needsShippingAddress) return;
+    const controller = new AbortController();
+    fetchSavedAddresses(controller.signal).then((list) => {
+      if (controller.signal.aborted) return;
       setAddresses(list);
       if (addressEdited.current) return;
       const saved = getDefaultAddress(list);
       setSelectedAddressId(saved?._id || "");
       setAddress({ ...emptyAddress, ...saved, fullName: saved?.fullName || name, email: saved?.email || email });
     }).catch(() => {
-      if (current) setAddressNotice("Saved addresses are unavailable. You can still enter a delivery address.");
+      if (!controller.signal.aborted) setAddressNotice("Saved addresses are unavailable. You can still enter a delivery address.");
     });
-    return () => { current = false; };
-  }, [name, email]);
+    return () => controller.abort();
+  }, [needsShippingAddress, name, email]);
 
   const selectAddress = (id: string) => {
     const saved = addresses?.find((entry) => entry._id === id);

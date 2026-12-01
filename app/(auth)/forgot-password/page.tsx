@@ -3,7 +3,7 @@
 import { describeApiError } from "@/lib/api-error";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Mail, ArrowLeft, CheckCircle2, KeyRound } from "lucide-react";
@@ -31,7 +31,7 @@ export default function ForgotPasswordPage() {
     setIsLoading(true);
 
     try {
-      await api.post('/auth/forgot-password', { email });
+      await api.post('/auth/forgot-password', { email }, { publicRead: true });
       
       setIsSubmitted(true);
       toast.success("Password reset instructions sent to your email!");

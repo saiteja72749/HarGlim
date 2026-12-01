@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import Image from "@/components/ui/backend-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,7 @@ import { parseCollectionPage } from "@/lib/catalog-data";
 import { onLiveChange } from "@/lib/live-sync";
 import api from "@/lib/api";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import type { AuthorBook, BookPerformance } from "@/types/author-api";
+import type { AuthorBook } from "@/types/author-api";
 
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 
@@ -34,25 +34,22 @@ function Listing({ book }: { book: AuthorBook }) {
 function BookIdentity({ book }: { book: AuthorBook }) {
   return <div className="flex min-w-0 items-center gap-3">
     <Image src={book.coverImage || "/placeholder-book.svg"} alt="" width={48} height={72} className="h-18 w-12 shrink-0 rounded bg-muted object-contain" />
-    <p className="font-semibold [overflow-wrap:anywhere]">{book.title}</p>
+    <Link href={`/author/books/${encodeURIComponent(book._id)}`} className="font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">{book.title}</Link>
   </div>;
 }
 
-function bookFields(book: AuthorBook, performance?: BookPerformance) {
+function bookFields(book: AuthorBook) {
   const category = book.category && typeof book.category === "object" ? book.category.name : null;
   const stage = getAuthorBookStage(book);
   return [
     ["Category", category || "Unavailable"],
     ["Status", stage.replaceAll("_", " ")],
     ["MRP", rupees(book.mrp)],
-    ["Copies sold", publishedNumber(performance?.unitsSold ?? book.unitsSold)?.toLocaleString("en-IN") ?? "Unavailable"],
-    ["Royalty per unit", rupees(performance?.royaltyPerCopy ?? book.royaltyPerCopy)],
   ];
 }
 
 export default function AuthorBooksPage() {
   const [books, setBooks] = useState<AuthorBook[]>([]);
-  const [performance, setPerformance] = useState(new Map<string, BookPerformance>());
   const [query, setQuery] = useState("");
   const search = useDebouncedValue(query.trim());
   const [status, setStatus] = useState("");
@@ -61,7 +58,6 @@ export default function AuthorBooksPage() {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [bookProblem, setBookProblem] = useState<string | null>(null);
-  const [salesProblem, setSalesProblem] = useState<string | null>(null);
   const retry = useCallback(() => setRevision((n) => n + 1), []);
 
   useEffect(() => onLiveChange(["author-data", "categories"], retry), [retry]);
@@ -93,34 +89,17 @@ export default function AuthorBooksPage() {
     return () => controller.abort();
   }, [page, revision, search, status]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.get("/authors/me/books/performance", { cache: "no-store", signal: controller.signal })
-      .then(({ data }) => {
-        if (controller.signal.aborted) return;
-        const { items } = parseCollectionPage<BookPerformance>(data, "books");
-        setPerformance(new Map(items.flatMap((row) => row.bookId ? [[row.bookId, row]] as const : [])));
-        setSalesProblem(null);
-      })
-      .catch((reason) => {
-        if (controller.signal.aborted) return;
-        setPerformance(new Map());
-        setSalesProblem(authorPanelProblem([{ label: "lifetime book sales", result: { status: "rejected", reason } }]));
-      });
-    return () => controller.abort();
-  }, [revision]);
-
   const pending = loading || query.trim() !== search;
   return (
     <div className="space-y-5" aria-busy={pending}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl font-semibold">My Books</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Your author-owned titles and lifetime sales. The publishing team manages catalog edits.</p>
+          <p className="mt-1 text-sm text-muted-foreground">The publishing team manages your catalog. <Link href="/author/analytics#performance" className="underline">View royalty analytics</Link></p>
         </div>
         <Button asChild><Link href="/author/manuscripts/new">Submit New Manuscript</Link></Button>
       </header>
-      <AuthorDataNotice message={bookProblem || salesProblem} onRetry={retry} />
+      <AuthorDataNotice message={bookProblem} onRetry={retry} />
       <div className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_12rem]">
         <div className="space-y-2">
           <Label htmlFor="owned-book-search">Search your books</Label>
@@ -146,7 +125,7 @@ export default function AuthorBooksPage() {
               <li key={book._id} className="min-w-0 space-y-3 rounded-xl border bg-card p-4">
                 <BookIdentity book={book} />
                 <dl className="grid grid-cols-2 gap-2 text-sm">
-                  {bookFields(book, performance.get(book._id)).map(([label, value]) => <div key={label} className="min-w-0">
+                  {bookFields(book).map(([label, value]) => <div key={label} className="min-w-0">
                     <dt className="text-muted-foreground">{label}</dt><dd className="capitalize [overflow-wrap:anywhere]">{value}</dd>
                   </div>)}
                 </dl>
@@ -157,12 +136,12 @@ export default function AuthorBooksPage() {
           <div className="hidden rounded-xl border bg-card xl:block">
             <Table>
               <TableHeader><TableRow>
-                {["Book", "Category", "Status", "MRP", "Copies sold", "Royalty per unit", "Listing"].map((title) => <TableHead key={title}>{title}</TableHead>)}
+                {["Book", "Category", "Status", "MRP", "Listing"].map((title) => <TableHead key={title}>{title}</TableHead>)}
               </TableRow></TableHeader>
               <TableBody>
                 {books.map((book) => <TableRow key={book._id}>
                   <TableCell className="max-w-[17rem] whitespace-normal"><BookIdentity book={book} /></TableCell>
-                  {bookFields(book, performance.get(book._id)).map(([label, value]) => <TableCell key={label} className="capitalize">{value}</TableCell>)}
+                  {bookFields(book).map(([label, value]) => <TableCell key={label} className="capitalize">{value}</TableCell>)}
                   <TableCell><Listing book={book} /></TableCell>
                 </TableRow>)}
               </TableBody>

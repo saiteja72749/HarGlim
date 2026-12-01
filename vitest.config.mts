@@ -21,6 +21,13 @@ export default defineConfig({
     fileParallelism: false,
     execArgv: ['--experimental-webstorage', `--localstorage-file=${unitStorage}`],
     globals: true,
+    coverage: {
+      provider: 'v8',
+      include: ['lib/**/*.{ts,mjs}', 'store/**/*.ts', 'hooks/**/*.ts', 'context/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.*'],
+      reportsDirectory: 'test-suite-results/coverage',
+      reporter: ['text-summary', 'json-summary', 'html'],
+    },
     include: ['app', 'components', 'config', 'context', 'hooks', 'lib', 'store', 'tools']
       .map((directory) => `${directory}/**/*.test.{ts,tsx}`),
     exclude: ['**/node_modules/**', '**/.next/**', '**/.netlify/**', 'tests-e2e/**', 'test-results/**', 'playwright-report/**'],

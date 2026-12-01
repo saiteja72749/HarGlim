@@ -6,7 +6,7 @@ import { describeApiError } from "@/lib/api-error";
 
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { AuthorAvatar } from "@/components/authors/author-avatar";
 import { motion } from "framer-motion";
 import {

@@ -7,7 +7,7 @@ import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError, record } from "@/lib/api-error";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { Archive, ArchiveRestore, Camera, Edit2, ExternalLink, Loader2, Plus, Search, Upload, X } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "@/lib/api";

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter } from "next/navigation";
 import {
   Minus,

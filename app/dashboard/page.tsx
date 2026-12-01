@@ -7,7 +7,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import {
   BookOpen,
   ArrowRight,
@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthStore } from "@/store/auth-store";
 import { canOpenAuthorDashboard, getAuthorApplicationState } from "@/lib/author-access";
 import { ErrorState } from "@/components/ui/error-state";
-import api from "@/lib/api";
+import api, { getPublic } from "@/lib/api";
 import { extractList } from "@/lib/tracking";
 import {
   FULFILMENT_META,
@@ -44,6 +44,7 @@ const getStatusBadge = (order: OrderRecord) => {
 
 export default function DashboardPage() {
   const { user, userContext } = useAuthStore();
+  const userId = user?._id || user?.id;
   const isApprovedAuthor = canOpenAuthorDashboard(user, userContext);
   const applicationState = getAuthorApplicationState(userContext);
   const authorCard = isApprovedAuthor
@@ -60,16 +61,14 @@ export default function DashboardPage() {
   const [error, setError] = useState(false);
 
   const fetchDashboardData = useCallback(async () => {
-    if (!user?._id && !user?.id) return;
-    const userId = user._id || user.id;
+    if (!userId) return;
     setLoading(true);
     setError(false);
 
     try {
-      const [ordersRes, booksRes, paymentsRes] = await Promise.allSettled([
+      const [ordersRes, booksRes] = await Promise.allSettled([
         api.get(`/users/${userId}/orders`, { params: { limit: 20 }, cache: "no-store" }),
-        api.get(`/books?limit=4`),
-        api.get(`/users/${userId}/payments`, { params: { limit: 100 }, cache: "no-store" }),
+        getPublic('/books', { params: { limit: 4 } }),
       ]);
 
       if (ordersRes.status === "rejected") throw ordersRes.reason;
@@ -80,8 +79,10 @@ export default function DashboardPage() {
           (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
         );
         setRecentOrders(list.slice(0, 3));
-        const payments = paymentsRes.status === "fulfilled" ? indexPaymentsByOrder(extractList(paymentsRes.value.data, "payments")) : null;
-        setPendingOrder(payments ? list.find((order) => (order._id || order.id) && getFulfilmentStage(order) !== "cancelled" &&
+        const unpaid = list.filter((order) => (order._id || order.id) && !order.isPaid && getFulfilmentStage(order) !== "cancelled");
+        const paymentsRes = unpaid.length ? await api.get(`/users/${userId}/payments`, { params: { limit: 100 }, cache: "no-store" }).catch(() => null) : null;
+        const payments = paymentsRes ? indexPaymentsByOrder(extractList(paymentsRes.data, "payments")) : null;
+        setPendingOrder(payments ? unpaid.find((order) =>
           getPaymentState(order, payments.get(String(order._id || order.id))) === "awaiting_payment") ?? null : null);
       }
 
@@ -95,7 +96,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => scheduleRequest(fetchDashboardData), [fetchDashboardData]);
 

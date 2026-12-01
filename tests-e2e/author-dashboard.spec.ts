@@ -24,15 +24,31 @@ test.beforeEach(async ({ page }) => {
   }, session);
 });
 
-test('author dashboard matches the real backend totals', async ({ page }) => {
-  const summary = backendData(await backendGet('/authors/me/dashboard', session));
+async function publisherStatements() {
+  const all = [];
+  for (let page = 1; page <= 1000; page++) {
+    const response = await backendGet(`/authors/me/manual-royalties?page=${page}&limit=100`, session);
+    const statements = backendList(response, 'statements');
+    all.push(...statements);
+    const pagination = response.pagination ?? response.data?.pagination;
+    const pages = pagination?.pages ?? pagination?.totalPages;
+    if (pages === undefined ? statements.length < 100 : page >= pages) return all;
+  }
+  throw new Error('Statement pagination exceeded the test limit.');
+}
+
+const formatINR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const recordedCopies = (statements: Awaited<ReturnType<typeof publisherStatements>>) =>
+  statements.reduce((total, statement) => total + Number(statement.totalUnits), 0).toLocaleString('en-IN');
+
+test('author dashboard matches publisher-recorded royalties', async ({ page }) => {
+  const statements = (await publisherStatements()).filter((statement) => statement.status === 'RECORDED');
   await page.goto('/author', { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Author Studio Overview', exact: true })).toBeVisible();
-  await expect(page.getByText('Published books', { exact: true }).locator('..').locator('dd').first()).toHaveText(Number(summary.books.published).toLocaleString('en-IN'));
-  await expect(page.getByText('Copies sold', { exact: true }).locator('..').locator('dd').first()).toHaveText(Number(summary.sales.unitsSold).toLocaleString('en-IN'));
+  await expect(page.getByText('Copies recorded', { exact: true }).locator('..').locator('dd')).toHaveText(recordedCopies(statements));
+  await expect(page.getByRole('heading', { name: 'Recent royalty statements' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: /couldn't load|expired|not active/i })).toHaveCount(0);
 });
-
 test('author catalog shows actual assigned books', async ({ page }) => {
   const books = backendList(await backendGet('/authors/me/books?page=1&limit=12', session), 'books');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -71,43 +87,42 @@ test('author navigation opens real manuscript and profile pages', async ({ page 
   await expect(page.getByRole('heading', { name: session.user.name, exact: true })).toBeVisible();
 });
 
-test('author analytics uses the real selected date range', async ({ page }) => {
-  const analytics = backendData(await backendGet('/authors/me/analytics?range=30d', session));
-  expect(Array.isArray(analytics.series)).toBe(true);
-  const units = analytics.totals?.unitsSold ?? analytics.summary?.unitsSold ?? analytics.unitsSold ?? (analytics.series.length ? null : 0);
+test('author analytics filters publisher statements by recorded date', async ({ page }) => {
+  const statements = (await publisherStatements()).filter((statement) => statement.status === 'RECORDED');
   await page.goto('/author/analytics', { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Performance & Analytics' })).toBeVisible();
-  await expect(page.getByText('Units Sold', { exact: true }).first().locator('..').locator('p').nth(1)).toHaveText(units == null ? 'Unavailable' : units.toLocaleString('en-IN'));
-  const response = page.waitForResponse((res) => res.url().includes('/authors/me/analytics?range=7d'));
   await page.getByRole('button', { name: '7 days', exact: true }).click();
-  expect((await response).ok()).toBe(true);
+  await expect(page.getByRole('button', { name: '7 days', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const now = new Date();
+  const start = new Date(now);
+  start.setUTCDate(now.getUTCDate() - 6);
+  const firstDay = start.toISOString().slice(0, 10);
+  const lastDay = now.toISOString().slice(0, 10);
+  const inRange = statements.filter((statement) => {
+    const day = new Date(statement.createdAt).toISOString().slice(0, 10);
+    return day >= firstDay && day <= lastDay;
+  });
+  await expect(page.getByText('Copies recorded', { exact: true }).locator('..').locator('dd')).toHaveText(recordedCopies(inRange));
 });
 
-test('real royalty totals and CSV export agree with backend history', async ({ page }) => {
-  const royalties = backendData(await backendGet('/authors/me/royalties?page=1&limit=100', session));
-  await page.goto('/author/royalties', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Royalty Earnings & Settlements' })).toBeVisible();
-  const total = Number(royalties.accruedKnown ?? royalties.accruedTotal ?? royalties.balance);
-  await expect(page.getByText('Total Lifetime Royalties', { exact: true }).locator('..').locator('dd').first()).toHaveText(new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(total));
-  if (royalties.history.length) {
+test('publisher statement totals and CSV agree with the manual ledger', async ({ page }) => {
+  const statements = await publisherStatements();
+  const recorded = statements.filter((statement) => statement.status === 'RECORDED');
+  await page.goto('/author/royalties#statements', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'Manual Royalties' })).toBeVisible();
+  const total = recorded.reduce((sum, statement) => sum + Math.round(Number(statement.totalRoyalty) * 100), 0) / 100;
+  await expect(page.getByText('Recorded royalties', { exact: true }).locator('..').locator('dd')).toHaveText(formatINR.format(total));
+  await expect(page.getByRole('article')).toHaveCount(statements.length);
+  if (recorded.some((statement) => statement.items.length)) {
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export CSV' }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('author_royalties_statement.csv');
     expect(await download.failure()).toBeNull();
-  } else await expect(page.getByText('No book sales records logged yet.')).toBeVisible();
+  } else {
+    await expect(page.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+  }
 });
-
-test('publisher statements and payout settlements load from real APIs', async ({ page }) => {
-  const statements = backendList(await backendGet('/authors/me/manual-royalties?limit=100', session), 'statements');
-  const settlements = backendList(await backendGet('/authors/me/royalty-settlements?limit=100', session), 'settlements');
-  await page.goto('/author/royalties#settlements', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('tab', { name: `Payout History (${settlements.length})` })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: `Publisher Statements (${statements.length})` }).click();
-  await expect(page.getByRole('tab', { name: `Publisher Statements (${statements.length})` })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('alert').filter({ hasText: /couldn't load/i })).toHaveCount(0);
-});
-
 test('real author dashboard fits mobile and opens navigation', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/author', { waitUntil: 'domcontentloaded' });

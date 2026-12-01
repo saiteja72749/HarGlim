@@ -3,8 +3,8 @@
 import { onLiveChange } from "@/lib/live-sync";
 import { invalidateApiCache } from "@/lib/api";
 import { scheduleRequest } from "@/lib/schedule-request";
-import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "@/components/ui/navigation-link";
 import { ArrowRight, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SpotlightGrid } from "@/components/spotlight/spotlight-grid";
@@ -15,6 +15,8 @@ const PREVIEW_COUNT = 6;
 
 /** Six spotlight photos (3×2 desktop, 2 columns mobile) and a link to the full /spotlight feed. */
 export function SpotlightSection() {
+  const section = useRef<HTMLElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
   const [items, setItems] = useState<Spotlight[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -30,14 +32,29 @@ export function SpotlightSection() {
     }
   }, []);
 
-  useEffect(() => scheduleRequest(load), [load]);
-  useEffect(() => onLiveChange("spotlights", reason => {
-    if (reason === "change") invalidateApiCache("/spotlights");
-    void load();
-  }), [load]);
+  useEffect(() => {
+    if (!section.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setNearViewport(true);
+      observer.disconnect();
+    }, { rootMargin: "240px" });
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!nearViewport) return;
+    const cancel = scheduleRequest(load);
+    const stop = onLiveChange("spotlights", reason => {
+      if (reason === "change") invalidateApiCache("/spotlights");
+      void load();
+    });
+    return () => { cancel(); stop(); };
+  }, [load, nearViewport]);
 
   return (
-    <section id="spotlight" className="py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section ref={section} id="spotlight" className="py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
         <span className="text-xs font-bold uppercase tracking-wider text-[#8A6D1E] block">Author Spotlight</span>
         <h2 className="text-3xl sm:text-4xl font-serif font-bold text-[#0F3D3E]">Our Authors, In Their Words</h2>

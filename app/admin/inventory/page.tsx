@@ -27,7 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 
 type InventoryReservation = { _id: string; id?: string; book?: { title?: string }; bookTitle?: string; expiresAt?: string; quantity?: number; status?: string };
 type InventoryEntry = { _id?: string; createdAt?: string; type?: string; event?: string; book?: { title?: string }; bookId?: string; delta: number; reason?: string };

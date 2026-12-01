@@ -3,7 +3,7 @@ import { describeApiError } from "@/lib/api-error";
 
 
 import { useEffect } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { ServerCrash, RefreshCcw, Home } from "lucide-react";
 import { Button } from "@/components/ui/button";
 

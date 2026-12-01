@@ -1,537 +1,98 @@
-"use client";
-import { scheduleRequest } from "@/lib/schedule-request";
-import { describeApiError } from "@/lib/api-error";
+﻿"use client";
 
-
-import type { RoyaltyLine, RoyaltySettlement } from "@/types/royalty-api";
-import { useState, useEffect, useCallback } from "react";
-import api from "@/lib/api";
-import { Download, FileText, RefreshCw, Layers, Eye } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useAuthStore } from "@/store/auth-store";
-import { useHashSection } from "@/hooks/use-hash-section";
-import toast from "react-hot-toast";
-import { listMyManualRoyalties, type ManualRoyaltyStatement } from "@/lib/manual-royalties";
-import { ManualRoyaltyTable } from "@/components/royalties/manual-royalty-table";
-import { AuthorDataNotice } from "@/components/authors/author-data-notice";
-import { authorPanelProblem } from "@/lib/author-panel";
-import { fetchAuthorLedgerRows, fetchRoyaltyHistory, isRoyaltyUnavailable, type RoyaltyHistory } from "@/lib/author-royalties";
-import { record } from "@/lib/api-error";
-import { csvCell } from "@/lib/csv";
-import { onLiveChange } from "@/lib/live-sync";
+import { Download, RefreshCw } from "lucide-react";
+import { useState } from 'react';
+import { SalesRoyalties } from '@/components/authors/sales-royalties';
 import { AuthorDashboardAccess } from "@/components/authors/author-dashboard-access";
+import { AuthorDataNotice } from "@/components/authors/author-data-notice";
+import { ManualRoyaltyTable } from "@/components/royalties/manual-royalty-table";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useAuthorManualRoyalties } from "@/hooks/use-author-manual-royalties";
+import { useHashSection } from "@/hooks/use-hash-section";
+import { csvCell } from "@/lib/csv";
+import { formatManualRoyaltyTotals, manualRoyaltyDay, recordedManualRoyalties, summarizeManualRoyalties } from "@/lib/manual-royalty-analytics";
+import type { ManualRoyaltyStatement } from "@/lib/manual-royalties";
+
+function exportStatements(statements: ManualRoyaltyStatement[]) {
+  const headers = ["Statement ID", "Recorded Date (UTC)", "Book", "Copies", "Royalty per Copy", "Total Royalty", "Currency"];
+  const rows = statements.flatMap((statement) => statement.items.map((item) => [
+    statement.id, manualRoyaltyDay(statement.createdAt) ?? "", item.bookTitle, item.unitsSold,
+    item.royaltyPerBook, item.totalRoyalty, statement.currency,
+  ]));
+  const csv = [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "author_royalties_statement.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
 
 export default function AuthorRoyaltiesPage() {
   return <AuthorDashboardAccess><AuthorRoyaltiesContent /></AuthorDashboardAccess>;
 }
 
 function AuthorRoyaltiesContent() {
-  const { user } = useAuthStore();
-  const [royaltyEntries, setRoyaltyEntries] = useState<RoyaltyLine[]>([]);
-  const [settlements, setSettlements] = useState<RoyaltySettlement[]>([]);
-  // Royalty statements the publisher entered by hand (Admin → Manual Royalties).
-  const [manualStatements, setManualStatements] = useState<ManualRoyaltyStatement[]>([]);
-  const [manualFailed, setManualFailed] = useState(false);
-  const [loading, setLoading] = useState(true);
-  // "/author/royalties#settlements" (sidebar: Royalty Settlements) opens the settlements tab.
+  const { statements, loading, problem, refresh } = useAuthorManualRoyalties();
   const hash = useHashSection(!loading);
-  const [tabSelection, setTabSelection] = useState<{ hash: string; tab: string }>();
-  const activeTab = tabSelection?.hash === hash
-    ? tabSelection.tab
-    : hash === "settlements" || hash === "statements" ? hash : "sales";
-  const [payoutSummary, setPayoutSummary] = useState<Record<string, unknown>>({});
-  const [summaryData, setSummaryData] = useState<RoyaltyHistory | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [loadedOnce, setLoadedOnce] = useState(false);
-  const [openSettlementId, setOpenSettlementId] = useState<string | null>(null);
-  const closeSettlement = useCallback(() => setOpenSettlementId(null), []);
-
-  const fetchRoyalties = useCallback(async () => {
-    const authorId = user?._id ?? user?.id;
-    if (!authorId) return;
-    setLoading(true);
-    try {
-      const [royaltiesRes, settlementsRes, manualRes, payoutRes] = await Promise.allSettled([
-        fetchRoyaltyHistory(),
-        fetchAuthorLedgerRows<RoyaltySettlement>("royalty-settlements", "settlements"),
-        listMyManualRoyalties(authorId),
-        api.get("/authors/me/dashboard", { cache: "no-store" }),
-      ]);
-      const dashboard = payoutRes.status === "fulfilled" ? record(payoutRes.value.data?.data ?? payoutRes.value.data) : {};
-      setPayoutSummary(record(dashboard.royalties));
-      setManualFailed(manualRes.status === "rejected");
-      if (manualRes.status === "fulfilled") setManualStatements(manualRes.value);
-      setProblem(
-        authorPanelProblem([
-          { label: "royalty history", result: royaltiesRes },
-          { label: "settlements", result: settlementsRes },
-          { label: "publisher royalty statements", result: manualRes },
-          { label: "lifetime payout totals", result: payoutRes },
-        ])
-      );
-
-      if (royaltiesRes.status === "fulfilled") {
-        setSummaryData(royaltiesRes.value);
-        setRoyaltyEntries(royaltiesRes.value.entries);
-      } else {
-        setSummaryData(null);
-        setRoyaltyEntries([]);
-      }
-
-      setSettlements(settlementsRes.status === "fulfilled" ? settlementsRes.value : []);
-    } catch (err) {
-      console.error("Failed to fetch royalties:", describeApiError(err));
-    } finally {
-      setLoading(false);
-      setLoadedOnce(true);
-    }
-  }, [user]);
-
-  useEffect(() => scheduleRequest(fetchRoyalties), [fetchRoyalties]);
-  useEffect(() => onLiveChange("royalty-statements", fetchRoyalties), [fetchRoyalties]);
-
-  // The server's total (accruedKnown); never summed in the browser.
-  const totalEarnings = summaryData?.totalRoyalty;
-
-  const handleExportCSV = () => {
-    if (loading || !summaryData || royaltyEntries.length === 0 || royaltyEntries.length !== summaryData.totalLines) {
-      toast.error("No entries available to export.");
-      return;
-    }
-    const headers = ["Book Title", "Order", "Copies Sold", "Unit Price (INR)", "Line Revenue (INR)", "Printing, Platform & Delivery (INR)", "Royalty (INR)", "Date"];
-    // Quote every cell and double inner quotes so titles with commas/quotes stay in one column.
-    const cell = csvCell;
-    const rows = royaltyEntries.map((e) => [
-      getTitle(e),
-      e.orderNumber || e.order?.orderNumber || "",
-      getQty(e) ?? "Unavailable",
-      getUnitPrice(e) ?? "Unavailable",
-      getLineRevenue(e) ?? "Unavailable",
-      isRoyaltyUnavailable(e) ? "Unavailable" : getDeductions(e) ?? "Unavailable",
-      isRoyaltyUnavailable(e) ? "Unavailable" : getRoyalty(e) ?? "Unavailable",
-      getDate(e) ? new Date(getDate(e)).toLocaleDateString("en-IN") : "",
-    ]);
-
-    const csvContent = [headers.map(cell).join(","), ...rows.map((r) => r.map(cell).join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `author_royalties_statement.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1_000);
-    toast.success("Royalty statement exported as CSV! 📄");
-  };
-
-  // Spinner only before the first load; later reloads update the figures in place.
-  if (loading && !loadedOnce) {
-    return (
-      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3">
-        <RefreshCw className="h-8 w-8 animate-spin text-[#0F3D3E]" />
-        <p className="text-sm text-[#5C6E6E]">Loading royalty records from server...</p>
-      </div>
-    );
-  }
+  const [historyOpen, setHistoryOpen] = useState<boolean>();
+  const showHistory = historyOpen ?? hash === 'settlements';
+  const recorded = statements && recordedManualRoyalties(statements);
+  const totals = recorded && summarizeManualRoyalties(recorded);
 
   return (
-    <div className="space-y-8 text-[#0F3D3E] font-sans max-w-5xl mx-auto">
-      <AuthorDataNotice message={problem} onRetry={fetchRoyalties} />
-      {/* 1. Header & Export CTA */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E2E6DF] pb-5">
+    <div className="space-y-6" aria-busy={loading}>
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-serif font-bold text-[#0F3D3E]">
-            Royalty Earnings & Settlements
-          </h1>
-          <p className="text-xs sm:text-sm text-[#5C6E6E] mt-0.5">
-            Transparent sales reports and payout batches from Harglim Publishers.
-          </p>
+          <h1 className="font-serif text-3xl font-semibold">Manual Royalties</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Read-only royalty statements recorded by Harglim Publishers.</p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            onClick={fetchRoyalties}
-            variant="outline"
-            size="sm"
-            className="border-[#E2E6DF] text-[#0F3D3E] text-xs h-10 px-3 rounded-xl gap-1.5"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-          <Button
-            onClick={handleExportCSV}
-            disabled={loading || !summaryData || !royaltyEntries.length || royaltyEntries.length !== summaryData.totalLines}
-            variant="outline"
-            className="border-[#E2E6DF] text-[#0F3D3E] font-bold text-xs h-10 px-4 rounded-xl gap-2"
-          >
-            <Download className="h-4 w-4" />
-            <span>Export CSV</span>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={refresh} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
+          <Button variant="outline" disabled={!recorded?.some((statement) => statement.items.length)} onClick={() => recorded && exportStatements(recorded)}>
+            <Download aria-hidden="true" />Export CSV
           </Button>
         </div>
-      </div>
-
-      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {[
-          ["Total Lifetime Royalties", money(totalEarnings)],
-          ["Eligible for payout", money(payoutSummary.eligibleUnsettled)],
-          ["Pending payout", money(payoutSummary.settledPendingPayment)],
-          ["Total paid", money(payoutSummary.paidLifetime)],
-          ["Recorded sales transactions", summaryData?.totalLines ?? "Unavailable"],
-        ].map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-xl border bg-card p-4">
+      </header>
+      <AuthorDataNotice message={problem ?? null} onRetry={refresh} />
+      {loading && <p role="status">Loading royalty statements…</p>}
+      {statements && <>
+        <dl className="grid gap-3 sm:grid-cols-3">
+          {[
+            ["Copies recorded", totals?.units.toLocaleString("en-IN")],
+            ["Recorded royalties", formatManualRoyaltyTotals(totals)],
+            ["Recorded statements", recorded?.length.toLocaleString("en-IN")],
+          ].map(([label, value]) => <div key={label} className="rounded-xl border bg-card p-4">
             <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="mt-1 break-words font-serif text-xl font-semibold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      {/* 3. Detailed Tabs: Per-Sale Royalties vs Payout Settlements */}
-      <Tabs id="settlements" value={activeTab} onValueChange={(tab) => setTabSelection({ hash, tab })} className="space-y-4 scroll-mt-20">
-        <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl bg-muted p-1">
-          <TabsTrigger value="sales" className="min-h-11 flex-none whitespace-normal rounded-lg text-sm font-medium">
-            Sales & Earnings ({royaltyEntries.length})
-          </TabsTrigger>
-          <TabsTrigger value="settlements" className="min-h-11 flex-none whitespace-normal rounded-lg text-sm font-medium">
-            Payout History ({settlements.length})
-          </TabsTrigger>
-          <TabsTrigger value="statements" className="min-h-11 flex-none whitespace-normal rounded-lg text-sm font-medium">
-            Publisher Statements ({manualStatements.length})
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="sales">
-          <div className="border border-[#E2E6DF] rounded-2xl bg-white overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-[#E2E6DF]">
-              <h2 className="text-sm font-bold text-[#0F3D3E] font-serif">
-                Per-Sale Royalty Breakdown
-              </h2>
-            </div>
-            {royaltyEntries.length === 0 ? (
-              <div className="py-16 text-center text-[#5C6E6E] space-y-2">
-                <FileText className="h-8 w-8 mx-auto text-[#5C6E6E]/40" />
-                <p className="text-sm">No book sales records logged yet.</p>
-                <p className="text-xs">Once readers purchase your published books, earnings appear here.</p>
+            <dd className="mt-1 break-words font-serif text-xl font-semibold">{value}</dd>
+          </div>)}
+        </dl>
+        <section id="statements" className="space-y-4 scroll-mt-20">
+          <h2 className="font-serif text-xl font-semibold">Publisher statements</h2>
+          {statements.length ? statements.map((statement) => {
+            const start = manualRoyaltyDay(statement.periodStart);
+            const end = manualRoyaltyDay(statement.periodEnd);
+            const day = manualRoyaltyDay(statement.createdAt);
+            return <article key={statement.id} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <h3 className="font-semibold">{day ? `Recorded ${day}` : "Statement date unavailable"}</h3>
+                {statement.status !== "RECORDED" && <Badge variant="outline">{statement.status === "VOID" ? "Voided" : statement.status}</Badge>}
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-[#F8F9F7] text-[#5C6E6E] font-bold uppercase tracking-wider text-[11px] border-b border-[#E2E6DF]">
-                    <tr>
-                      <th className="py-3.5 px-4">Book Title</th>
-                      <th className="py-3.5 px-4 text-center">Copies</th>
-                      <th className="py-3.5 px-4 text-right">Price</th>
-                      <th className="py-3.5 px-4 text-right">Revenue</th>
-                      <th className="py-3.5 px-4 text-right">Charges</th>
-                      <th className="py-3.5 px-4 text-right">Royalty</th>
-                      <th className="py-3.5 px-4 text-right">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E6DF]">
-                    {royaltyEntries.map((e, idx) => (
-                      <tr key={e._id || idx} className="hover:bg-[#F8F9F7]/50">
-                        <td className="py-3 px-4 font-semibold text-[#0F3D3E]">
-                          {getTitle(e)}
-                          {(e.orderNumber || e.order?.orderNumber) && (
-                            <span className="block text-[10px] font-mono font-normal text-[#5C6E6E]">
-                              {e.orderNumber || e.order?.orderNumber}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-center font-bold">{getQty(e)}</td>
-                        <td className="py-3 px-4 text-right text-[#5C6E6E]">{money(getUnitPrice(e))}</td>
-                        <td className="py-3 px-4 text-right text-[#5C6E6E]">{money(getLineRevenue(e))}</td>
-                        <td className="py-3 px-4 text-right text-[#5C6E6E]">
-                          {!isRoyaltyUnavailable(e) ? money(getDeductions(e)) : (
-                            <span className="text-amber-700" title="Historical sale recorded before royalty rates were snapshotted">Unavailable</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right font-bold text-emerald-700">
-                          {isRoyaltyUnavailable(e) ? (
-                            <span className="font-semibold text-amber-700" title="Historical sale recorded before royalty rates were snapshotted">Unavailable</span>
-                          ) : (
-                            money(getRoyalty(e))
-                          )}
-                          {getPerCopy(e) !== null && (
-                            <span className="block text-[10px] font-normal text-[#5C6E6E]">{money(getPerCopy(e))} per copy</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right text-[11px] text-[#5C6E6E]">
-                          {getDate(e) ? new Date(getDate(e)).toLocaleDateString("en-IN") : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="settlements">
-          <div className="border border-[#E2E6DF] rounded-2xl bg-white overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-[#E2E6DF]">
-              <h2 className="text-sm font-bold text-[#0F3D3E] font-serif">
-                Admin Payout Batches
-              </h2>
-            </div>
-            {settlements.length === 0 ? (
-              <div className="py-16 text-center text-[#5C6E6E] space-y-2">
-                <Layers className="h-8 w-8 mx-auto text-[#5C6E6E]/40" />
-                <p className="text-sm">No payout settlements created yet.</p>
-                <p className="text-xs">Settlement batches approved by the publisher appear here.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-[#F8F9F7] text-[#5C6E6E] font-bold uppercase tracking-wider text-[11px] border-b border-[#E2E6DF]">
-                    <tr>
-                      <th className="py-3.5 px-4">Settlement #</th>
-                      <th className="py-3.5 px-4">Period</th>
-                      <th className="py-3.5 px-4">Amount</th>
-                      <th className="py-3.5 px-4">Status</th>
-                      <th className="py-3.5 px-4">Payout Ref</th>
-                      <th className="py-3.5 px-4 text-right">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E6DF]">
-                    {settlements.map((s) => (
-                      <tr key={s._id || s.id} className="hover:bg-[#F8F9F7]/50">
-                        <td className="py-3 px-4 font-mono text-xs text-[#5C6E6E]">
-                          {s.settlementNumber || s._id}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#5C6E6E]">
-                          {s.periodStart ? new Date(s.periodStart).toLocaleDateString() : "—"} to{" "}
-                          {s.periodEnd ? new Date(s.periodEnd).toLocaleDateString() : "—"}
-                        </td>
-                        <td className="py-3 px-4 font-bold text-emerald-700">
-                          {money(getSettlementAmount(s))}
-                        </td>
-                        <td className="py-3 px-4">
-                          {(() => {
-                            const status = getSettlementStatus(s);
-                            return (
-                              <Badge variant="outline" className={`${status.tone} font-semibold`}>
-                                {status.label}
-                              </Badge>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-xs text-[#5C6E6E]">
-                          {s.transactionReference || s.payment?.transactionReference || s.payoutDetails?.transactionReference || "—"}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 text-xs gap-1"
-                            onClick={() => setOpenSettlementId(String(s._id || s.id))}
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            View
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="statements">
-          <div className="border border-[#E2E6DF] rounded-2xl bg-white overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-[#E2E6DF] flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-[#0F3D3E] font-serif">Royalty Statements from the Publisher</h2>
-                <p className="text-[11px] text-[#5C6E6E]">For your information. Payouts are listed under Payout Settlements.</p>
-              </div>
-
-            </div>
-            {manualFailed ? (
-              <div role="alert" className="space-y-2 p-4 text-sm">
-                <p>Publisher statements could not load.</p>
-                <Button variant="outline" onClick={() => void fetchRoyalties()}>Retry</Button>
-              </div>
-            ) : manualStatements.length === 0 ? (
-              <div className="py-16 text-center text-[#5C6E6E]">
-                <p className="text-xs">Sales and royalty details the publisher shares about your books (for example book fair or Amazon sales) appear here.</p>
-              </div>
-            ) : (
-              <div className="p-4 space-y-5">
-                {manualStatements.map((m) => (
-                  <div key={m.id} className="space-y-2">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-[#5C6E6E]">
-                      <span>
-                        {m.periodStart || m.periodEnd
-                          ? `${m.periodStart ? new Date(m.periodStart).toLocaleDateString("en-IN") : ""} – ${m.periodEnd ? new Date(m.periodEnd).toLocaleDateString("en-IN") : ""}`
-                          : "Royalty statement"}
-                        {m.createdAt ? ` · recorded ${new Date(m.createdAt).toLocaleDateString("en-IN")}` : ""}
-                      </span>
-                      {m.status === "VOID" && <Badge variant="outline">Voided</Badge>}
-                      {m.note && <span className="italic">{m.note}</span>}
-                    </div>
-                    <ManualRoyaltyTable statement={m} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </TabsContent>
-      </Tabs>
-
-      {openSettlementId && <SettlementDetailDialog key={openSettlementId} settlementId={openSettlementId} onClose={closeSettlement} />}
+              {start && end && <p className="text-sm text-muted-foreground">Reporting period {start} to {end}</p>}
+              {statement.note && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{statement.note}</p>}
+              <ManualRoyaltyTable statement={statement} />
+            </article>;
+          }) : <p className="text-sm text-muted-foreground">No publisher royalty statements yet.</p>}
+        </section>
+      </>}
+      <section id="settlements" className="space-y-4 rounded-xl border bg-card p-4 scroll-mt-20">
+        <h2 className="font-serif text-xl font-semibold">Sales royalties and settlements</h2>
+        <Button variant="outline" aria-expanded={showHistory} onClick={() => setHistoryOpen(!showHistory)}>
+          {showHistory ? 'Hide sales and settlement history' : 'View sales and settlement history'}
+        </Button>
+        {showHistory && <SalesRoyalties initialLedger={hash === 'settlements' ? 'settlements' : 'sales'} />}
+      </section>
     </div>
-  );
-}
-
-// Royalty line field readers (backend line DTOs vary by controller path).
-const num = (...values: unknown[]) => {
-  for (const v of values) {
-    if (v === null || v === undefined || v === "") continue;
-    const n = Number(v);
-    if (Number.isFinite(n)) return n;
-  }
-  return null;
-};
-const getTitle = (e: RoyaltyLine) => (e.bookId || e.bookTitle !== "Book" ? e.bookTitle : null) || e.book?.title || e.title || "Book title unavailable";
-const getQty = (e: RoyaltyLine) => num(e.quantity, e.copiesSold, e.qty);
-const getUnitPrice = (e: RoyaltyLine) => num(e.unitPrice, e.price, e.amountPerBook);
-const getLineRevenue = (e: RoyaltyLine) => num(e.grossBookRevenue, e.lineTotal, e.grossAmount, e.totalRevenue, e.revenue);
-const getRoyalty = (e: RoyaltyLine) => num(e.royaltyAmount, e.royalty, e.amount);
-// The per-copy royalty stored on the sale; the book's current value is never used for old sales.
-const getPerCopy = (e: RoyaltyLine): number | null => {
-  const v = e.royaltyPerCopySnapshot;
-  return v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
-};
-// Printing + platform + delivery charges taken out of the line before the author's royalty.
-const getDeductions = (e: RoyaltyLine) => num(e.totalCharges);
-const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
-const money = (value: unknown) => {
-  const amount = num(value);
-  return amount === null ? "Unavailable" : rupees.format(amount);
-};
-const getDate = (e: RoyaltyLine) => e.saleDate || e.date || e.soldAt || e.paidAt || e.createdAt || "";
-
-const getSettlementAmount = (s: RoyaltySettlement) => num(s.totalRoyalty, s.amount, s.totalAmount, s.payoutAmount);
-const getSettlementStatus = (s: RoyaltySettlement) => {
-  const raw = String(s.status || s.paymentStatus || "").toUpperCase();
-  if (raw === "PAID" || raw === "COMPLETED") return { label: "Paid", tone: "bg-emerald-500/10 text-emerald-700 border-emerald-500/20" };
-  if (raw.includes("CANCEL")) return { label: "Cancelled", tone: "bg-gray-500/10 text-gray-600 border-gray-500/20" };
-  if (raw.includes("PENDING_PAYMENT") || raw.includes("APPROV")) return { label: "Approved · payment pending", tone: "bg-blue-500/10 text-blue-700 border-blue-500/20" };
-  if (raw.includes("REJECT") || raw.includes("FAIL")) return { label: "Rejected", tone: "bg-rose-500/10 text-rose-700 border-rose-500/20" };
-  if (raw === "DRAFT") return { label: "Draft", tone: "bg-muted text-muted-foreground" };
-  return { label: raw ? raw.replace(/_/g, " ").toLowerCase() : "Status unavailable", tone: "bg-amber-500/10 text-amber-700 border-amber-500/20" };
-};
-
-/** GET /authors/me/royalty-settlements/{id}: books/orders included, total, payout transaction. */
-function SettlementDetailDialog({ settlementId, onClose }: { settlementId: string | null; onClose: () => void }) {
-  const [result, setResult] = useState<{ id: string; settlement: RoyaltySettlement }>();
-  const detail = result?.id === settlementId ? result.settlement : null;
-
-  useEffect(() => {
-    if (!settlementId) return;
-    const controller = new AbortController();
-    api
-      .get(`/authors/me/royalty-settlements/${settlementId}`, { cache: "no-store", signal: controller.signal })
-      .then(({ data }) => {
-        if (!controller.signal.aborted) setResult({ id: settlementId, settlement: data?.data?.settlement || data?.data || data });
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        toast.error(describeApiError(err).response?.data.message || "Could not load settlement details.");
-        onClose();
-      });
-    return () => controller.abort();
-  }, [settlementId, onClose]);
-
-  const lines: RoyaltyLine[] = detail?.items || detail?.lines || detail?.sourceLines || detail?.royalties || [];
-  const status = detail ? getSettlementStatus(detail) : null;
-  const payout = detail?.payment || detail?.payout || detail?.payoutDetails || {};
-
-  return (
-    <Dialog open={Boolean(settlementId)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Settlement {detail?.settlementNumber || ""}</DialogTitle>
-          <DialogDescription>
-            {detail?.periodStart ? new Date(detail.periodStart).toLocaleDateString("en-IN") : "—"} to{" "}
-            {detail?.periodEnd ? new Date(detail.periodEnd).toLocaleDateString("en-IN") : "—"}
-          </DialogDescription>
-        </DialogHeader>
-
-        {!detail ? (
-          <div className="flex justify-center py-10">
-            <RefreshCw className="h-6 w-6 animate-spin text-[#0F3D3E]" />
-          </div>
-        ) : (
-          <div className="space-y-4 text-sm">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-lg border p-3">
-                <p className="text-xs text-[#5C6E6E]">Total royalty</p>
-                <p className="text-lg font-bold text-emerald-700">{money(getSettlementAmount(detail))}</p>
-              </div>
-              <div className="rounded-lg border p-3">
-                <p className="text-xs text-[#5C6E6E]">Status</p>
-                {status && <Badge variant="outline" className={`${status.tone} mt-1`}>{status.label}</Badge>}
-              </div>
-            </div>
-
-            {(payout.transactionReference || detail.transactionReference || detail.paidAt) && (
-              <div className="rounded-lg border p-3 space-y-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#5C6E6E]">Payout</p>
-                <p>Reference: <span className="font-mono">{payout.transactionReference || detail.transactionReference || "—"}</span></p>
-                <p>Method: {String(payout.paymentMethod || detail.paymentMethod || "—").replace(/_/g, " ")}</p>
-                {(payout.paidAt || detail.paidAt) && (
-                  <p>Paid on: {new Date(payout.paidAt || detail.paidAt || "").toLocaleDateString("en-IN")}</p>
-                )}
-              </div>
-            )}
-
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#5C6E6E] mb-2">
-                Included sales ({lines.length})
-              </p>
-              {lines.length === 0 ? (
-                <p className="text-xs text-[#5C6E6E]">No line items returned for this settlement.</p>
-              ) : (
-                <div className="overflow-x-auto border rounded-lg">
-                  <table className="w-full text-xs">
-                    <thead className="bg-[#F8F9F7] text-[#5C6E6E]">
-                      <tr>
-                        <th className="text-left p-2">Book</th>
-                        <th className="text-left p-2">Order</th>
-                        <th className="text-center p-2">Qty</th>
-                        <th className="text-right p-2">Royalty</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {lines.map((line, i) => (
-                        <tr key={line._id || i}>
-                          <td className="p-2">{getTitle(line)}</td>
-                          <td className="p-2 font-mono">{line.orderNumber || line.order?.orderNumber || "—"}</td>
-                          <td className="p-2 text-center">{getQty(line)}</td>
-                          <td className="p-2 text-right font-semibold">{money(getRoyalty(line))}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -22,6 +22,7 @@ export type RoyaltyHistory = {
   /** Number of sale lines on the server. */
   totalLines: number;
   pages: number;
+  currency: string;
 };
 
 const firstNumber = (...values: unknown[]): number | null => {
@@ -36,35 +37,35 @@ const firstNumber = (...values: unknown[]): number | null => {
 export function parseRoyaltyResponse(payload: unknown): RoyaltyHistory {
   const wrapper = record(payload);
   const data = record(wrapper.data ?? payload);
-  const list = [data.history, data.earnings, data.items, data.royalties, data.lines, wrapper.data, payload].find(Array.isArray) || [];
+  const list = [data.history, data.earnings, data.items, data.royalties, data.lines, wrapper.data, payload].find(Array.isArray);
+  if (!list) throw new Error('The backend did not return a sales royalty ledger.');
   const pagination = record(data.pagination ?? wrapper.pagination);
   return {
     entries: list as RoyaltyLine[],
     totalRoyalty: firstNumber(data.accruedKnown, data.accruedTotal, data.balance, data.totalEarned, data.totalRoyalty),
     totalLines: firstNumber(pagination.total) ?? list.length,
     pages: firstNumber(pagination.pages) ?? 1,
+    currency: typeof data.currency === 'string' ? data.currency : 'INR',
   };
 }
 
-/** The whole royalty history, page by page (the list is paginated; totals come from the server). */
-export async function fetchRoyaltyHistory(): Promise<RoyaltyHistory> {
-  const load = async (page: number) =>
-    parseRoyaltyResponse((await api.get("/authors/me/royalties", { params: { page, limit: 100 }, cache: "no-store" })).data);
-  const first = await load(1);
-  if (!Number.isInteger(first.pages) || first.pages < 0 || first.pages > 1_000) throw new Error("The backend returned invalid royalty pagination.");
-  const entries = [...first.entries];
-  for (let page = 2; page <= first.pages; page++) entries.push(...(await load(page)).entries);
-  if (entries.length !== first.totalLines) throw new Error("Royalty history changed or was incomplete. Refresh before exporting.");
-  return { ...first, entries };
+export async function fetchRoyaltyPage(page: number, signal: AbortSignal) {
+  const { data } = await api.get('/authors/me/royalties', { params: { page, limit: 20 }, cache: 'no-store', signal });
+  return parseRoyaltyResponse(data);
 }
 
-export async function fetchAuthorLedgerRows<T>(collection: "royalty-settlements" | "manual-royalties", listKey: "settlements" | "statements") {
+export async function fetchAuthorLedgerRows<T>(collection: "royalty-settlements" | "manual-royalties", listKey: "settlements" | "statements", signal?: AbortSignal) {
   const list: T[] = [];
+  let total: number | null = null;
   for (let page = 1; page <= 1000; page++) {
-    const { data } = await api.get(`/authors/me/${collection}`, { params: { page, limit: 100 }, cache: "no-store" });
+    const { data } = await api.get(`/authors/me/${collection}`, { params: { page, limit: 100 }, cache: "no-store", signal });
     const result = parseCollectionPage<T>(data, listKey);
+    total ??= result.total;
     list.push(...result.items);
-    if (result.pages !== null ? page >= result.pages : result.items.length < 100) return list;
+    if (result.pages !== null ? page >= result.pages : result.items.length < 100) {
+      if (total !== null && list.length !== total) throw new Error("The author ledger changed or was incomplete. Refresh to try again.");
+      return list;
+    }
   }
   throw new Error("The author ledger exceeded the supported pagination limit.");
 }

@@ -58,8 +58,9 @@ test('standard category import saves only missing names and can be repeated', as
       rows.push(category);
       return route.fulfill({ status: 201, headers, json: { success: true, data: category } });
     }
-    const active = new URL(request.url()).searchParams.get('active') === 'true';
-    return route.fulfill({ headers, json: { success: true, data: rows.filter(row => row.active === active) } });
+    const active = new URL(request.url()).searchParams.get('active');
+    const data = active === null ? rows : rows.filter((row) => row.active === (active === 'true'));
+    return route.fulfill({ headers, json: { success: true, data } });
   });
 
   await page.setViewportSize({ width: 390, height: 844 });

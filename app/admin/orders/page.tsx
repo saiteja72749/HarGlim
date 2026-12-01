@@ -328,11 +328,10 @@ export default function AdminOrdersPage() {
 
       // Tracking lives on the Shipment, not the Order, so shipments are merged in; without them
       // the Tracking ID dialog reopened with the old value and saved IDs never showed here.
-      const [{ data }, shipmentsRes] = await Promise.all([
-        api.get("/admin/orders", { params, cache: "no-store" }),
-        api.get("/admin/shipments", { params: { limit: 100 }, cache: "no-store" }).catch(() => null),
-      ]);
-      setOrders(mergeShipmentsIntoOrders(adminRows<OrderRecord>(data, "orders"), extractList(shipmentsRes?.data, "shipments")));
+      const { data } = await api.get("/admin/orders", { params, cache: "no-store" });
+      const rows = adminRows<OrderRecord>(data, "orders");
+      const shipmentsRes = rows.length ? await api.get("/admin/shipments", { params: { limit: 100 }, cache: "no-store" }).catch(() => null) : null;
+      setOrders(mergeShipmentsIntoOrders(rows, extractList(shipmentsRes?.data, "shipments")));
       setTotalOrders(typeof data?.pagination?.total === "number" ? data.pagination.total : null);
     } catch (caughtError) {
       const err = describeApiError(caughtError);

@@ -4,8 +4,9 @@ import { Toaster } from 'react-hot-toast';
 import { SiteContentProvider } from '@/context/site-content-context';
 import { SessionBootstrap } from '@/components/auth/session-bootstrap';
 import { MotionConfig } from 'framer-motion';
+import type { SiteContent } from '@/lib/site-content';
 
-export function Providers({ children, initialContent }: { children: React.ReactNode; initialContent: Record<string, unknown> | null }) {
+export function Providers({ children, initialContent }: { children: React.ReactNode; initialContent: SiteContent | null }) {
   return (
     <MotionConfig reducedMotion="user"><SiteContentProvider initialContent={initialContent}>
       <SessionBootstrap />

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import "./admin-workspace.css";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {

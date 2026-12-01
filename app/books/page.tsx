@@ -5,7 +5,7 @@ import { describeApiError, publicApiMessage, publicRetryAt } from "@/lib/api-err
 
 import { useState, useEffect, useCallback, Suspense, useRef } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -569,15 +569,15 @@ function BooksContent({ initialQuery = '', initialCategory = '', initialTag = 'a
 
             {/* Results Count Bar */}
             <div className="flex items-center justify-between text-xs text-[#5C6E6E] font-sans px-1">
-              <span>
+              <h2>
                 Showing <strong className="text-[#0F3D3E] font-serif">{books.length}</strong> book{books.length === 1 ? "" : "s"}
-              </span>
+              </h2>
             </div>
 
             {/* Main Books Grid / List Rendering */}
             {unknownCategory ? (
               <div className="space-y-3 rounded-xl border bg-card p-6">
-                <h2 className="font-serif text-xl font-semibold">Category not found</h2>
+                <h3 className="font-serif text-xl font-semibold">Category not found</h3>
                 <Button variant="outline" onClick={() => updateURL({ category: "" })}>Browse all categories</Button>
               </div>
             ) : resultsPending ? (
@@ -614,9 +614,7 @@ function BooksContent({ initialQuery = '', initialCategory = '', initialTag = 'a
               </div>
             ) : (
               <>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
+                <div
                   className={
                     viewMode === "grid"
                       ? "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5"
@@ -630,7 +628,7 @@ function BooksContent({ initialQuery = '', initialCategory = '', initialTag = 'a
                       horizontal={viewMode === "list"}
                     />
                   ))}
-                </motion.div>
+                </div>
 
                 {/* Pagination Controls */}
                 {totalPages > 1 && (

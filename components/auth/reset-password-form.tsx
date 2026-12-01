@@ -4,7 +4,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useState } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { CheckCircle2, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
     setSaving(true);
     setError("");
     try {
-      await api.put(`/auth/reset-password/${encodeURIComponent(token)}`, { password });
+      await api.put(`/auth/reset-password/${encodeURIComponent(token)}`, { password }, { publicRead: true });
       setDone(true);
     } catch (caughtError) {
       const err = describeApiError(caughtError);

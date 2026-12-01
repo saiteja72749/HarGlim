@@ -4,7 +4,7 @@ import { describeApiError, publicApiMessage, publicRetryAt } from "@/lib/api-err
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/ui/navigation-link';
 import { Search } from 'lucide-react';
 import { CompactBookCard } from '@/components/books/book-card';
 import { BookCardSkeleton } from '@/components/books/book-card-skeleton';

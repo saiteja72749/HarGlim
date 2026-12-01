@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import api from "@/lib/api";
 import { uploadImage } from "@/lib/image-upload";
 import { ArrowLeft, Save, Upload, User, Plus, Search, Check, Loader2, X, RefreshCw } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -212,15 +212,15 @@ export default function AddBookPage() {
       parsed.sort((a, b) => a.name.localeCompare(b.name));
       setAuthorsList(parsed);
 
-      if (initialAuthor && !selectedAuthorId) {
+      if (initialAuthor) {
         const found = parsed.find(
           (a) =>
             a.name.toLowerCase() === initialAuthor.toLowerCase() ||
             (a.email && a.email.toLowerCase() === initialAuthor.toLowerCase())
         );
         if (found) {
-          setSelectedAuthorId(found._id);
-          setSelectedAuthorName(found.name);
+          setSelectedAuthorId((current) => current || found._id);
+          setSelectedAuthorName((current) => current || found.name);
         }
       }
     } catch (err) {
@@ -228,7 +228,7 @@ export default function AddBookPage() {
     } finally {
       setFetchingAuthors(false);
     }
-  }, [initialAuthor, selectedAuthorId, setAuthorsList, setSelectedAuthorId, setSelectedAuthorName]);
+  }, [initialAuthor, setAuthorsList, setSelectedAuthorId, setSelectedAuthorName]);
 
   useEffect(() => scheduleRequest(loadAllAuthors), [loadAllAuthors]);
 

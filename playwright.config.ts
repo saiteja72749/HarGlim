@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-for (const file of ['.env.local', '.env.test.local']) {
+const fixtureMode = process.env.HARGLIM_BROWSER_MODE === 'fixture';
+for (const file of fixtureMode ? [] : ['.env.local', '.env.test.local']) {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
@@ -15,6 +16,7 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000';
  */
 export default defineConfig({
   testDir: './tests-e2e',
+  ...(fixtureMode ? { testMatch: /(?:admin-workspace|handover|phase-one|production-quality)\.spec\.ts/ } : {}),
   fullyParallel: false,
   workers: 1,
   // Dev-mode Turbopack compiles each route on first request; on a slow
@@ -34,7 +36,7 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
-  webServer: {
+  webServer: process.env.PLAYWRIGHT_EXTERNAL_SERVER === '1' ? undefined : {
     command: production ? 'npm run start' : 'npm run dev',
     url: baseURL,
     reuseExistingServer: !production && !process.env.CI,

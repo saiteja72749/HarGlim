@@ -40,21 +40,19 @@ export async function createBackendCategory(name: string, description: string): 
   return parseCategoryPage({ data: [payload.data ?? payload.category ?? data] }).categories[0];
 }
 
-/** Explicit active filters include inactive records for admin duplicate checks and editing. */
+/** Admin reads include every status for duplicate checks and editing. */
 export async function fetchAllCategories(admin = false): Promise<BackendCategory[]> {
   const categories = new Map<string, BackendCategory>();
-  for (const active of admin ? [true, false] : [true]) {
-    for (let page = 1; ; page++) {
-      const params = { active, page, limit: 100 };
-      const response = admin
-        ? await api.get("/admin/categories", { params, cache: "no-store" })
-        : await getPublic("/categories", { params });
-      const parsed = parseCategoryPage(response.data);
-      const previousSize = categories.size;
-      parsed.categories.forEach((category) => categories.set(category._id, category));
-      if (parsed.pages !== undefined ? page >= parsed.pages : parsed.categories.length < 100) break;
-      if (page > 1000 || categories.size === previousSize) throw new Error("Category pagination did not advance. Please retry.");
-    }
+  for (let page = 1; ; page++) {
+    const params = { page, limit: 100 };
+    const response = admin
+      ? await api.get("/admin/categories", { params, cache: "no-store" })
+      : await getPublic("/categories", { params: { ...params, active: true } });
+    const parsed = parseCategoryPage(response.data);
+    const previousSize = categories.size;
+    parsed.categories.forEach((category) => categories.set(category._id, category));
+    if (parsed.pages !== undefined ? page >= parsed.pages : parsed.categories.length < 100) break;
+    if (page > 1000 || categories.size === previousSize) throw new Error("Category pagination did not advance. Please retry.");
   }
   return Array.from(categories.values());
 }

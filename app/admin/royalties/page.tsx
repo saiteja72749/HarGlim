@@ -7,7 +7,7 @@ import { parseCollectionPage } from "@/lib/catalog-data";
 import { describeApiError, mutationErrorMessage, record, writeOutcomeUncertain } from "@/lib/api-error";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useSearchParams } from "next/navigation";
 import { Ban, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";

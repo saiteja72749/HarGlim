@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import Image from '@/components/ui/backend-image';
 import logo from "@/public/logo.png";
 import { usePathname } from "next/navigation";
@@ -101,7 +101,7 @@ export function Footer() {
 
           {/* Links */}
           <div>
-            <h4 className="font-semibold mb-4">Company</h4>
+            <h2 className="font-semibold mb-4">Company</h2>
             <ul className="space-y-2">
               {companyLinks.map((link) => (
                 <li key={link.href}>
@@ -117,7 +117,7 @@ export function Footer() {
           </div>
 
           <div>
-            <h4 className="font-semibold mb-4">For Readers</h4>
+            <h2 className="font-semibold mb-4">For Readers</h2>
             <ul className="space-y-2">
               {footerLinks.forReaders.map((link) => (
                 <li key={link.href}>
@@ -133,7 +133,7 @@ export function Footer() {
           </div>
 
           <div>
-            <h4 className="font-semibold mb-4">For Authors</h4>
+            <h2 className="font-semibold mb-4">For Authors</h2>
             <ul className="space-y-2">
               {footerLinks.forAuthors.map((link) => (
                 <li key={link.href}>
@@ -149,7 +149,7 @@ export function Footer() {
           </div>
 
           <div>
-            <h4 className="font-semibold mb-4">Support</h4>
+            <h2 className="font-semibold mb-4">Support</h2>
             <ul className="space-y-2">
               {footerLinks.support.map((link) => (
                 <li key={link.href}>

@@ -7,7 +7,7 @@ import { describeApiError } from "@/lib/api-error";
 import { onLiveChange } from "@/lib/live-sync";
 import { Suspense, useRef, useState, useEffect, useCallback } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useSearchParams } from "next/navigation";
 import { getPayableAmount, getPaymentQr, getUpiDestination, normalizeUtr } from "@/lib/checkout-payment";
 import { motion, AnimatePresence } from "framer-motion";
@@ -206,22 +206,21 @@ function OrdersContent() {
       // shipments for older orders were never returned, so their tracking ID was missing.
       // no-store: tracking is assigned by admin at any time; skip the 30s GET cache.
       const listConfig = { params: { limit: 100 }, cache: "no-store" as const, signal: controller.signal };
-      const [ordersRes, shipmentsRes, paymentsRes] = await Promise.allSettled([
-        api.get(`/users/${userId}/orders`, listConfig),
-        api.get(`/users/${userId}/shipments`, listConfig),
-        // The Order only stores isPaid/utr; the Payment record has the real state
-        // (rejected, expired, cancelled) and the active QR.
-        api.get(`/users/${userId}/payments`, listConfig),
-      ]);
-
+      const ordersRes = await api.get(`/users/${userId}/orders`, listConfig);
       if (controller.signal.aborted) return;
-      if (ordersRes.status !== "fulfilled") {
-        throw ordersRes.reason;
-      }
-
-      const list = extractList<OrderRecord>(ordersRes.value.data, "orders").sort(
+      const list = extractList<OrderRecord>(ordersRes.data, "orders").sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
+      if (!list.length) {
+        setPaymentsByOrder(new Map());
+        setOrders([]);
+        return;
+      }
+      const [shipmentsRes, paymentsRes] = await Promise.allSettled([
+        api.get(`/users/${userId}/shipments`, listConfig),
+        api.get(`/users/${userId}/payments`, listConfig),
+      ]);
+      if (controller.signal.aborted) return;
       const shipments = shipmentsRes.status === "fulfilled" ? extractList(shipmentsRes.value.data, "shipments") : [];
       const payments = paymentsRes.status === "fulfilled" ? extractList<PaymentRecord>(paymentsRes.value.data, "payments") : [];
       setPaymentsByOrder(indexPaymentsByOrder(payments));
@@ -696,7 +695,7 @@ function OrdersContent() {
                             This payment request is no longer active. If you already paid, contact us with your UTR and order number{" "}
                             <span className="font-mono">{id}</span>; otherwise place a new order.
                           </p>
-                          <Link href="/contact" className="text-xs font-semibold text-[#0F3D3E] underline">Contact support</Link>
+                          <Link href="/contact" prefetch={false} className="text-xs font-semibold text-[#0F3D3E] underline">Contact support</Link>
                         </div>
                       )}
 

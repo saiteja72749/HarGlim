@@ -217,8 +217,8 @@ async function fetchManualRoyalty(id: string) {
   }
 }
 
-export async function listMyManualRoyalties(authorId: string) {
-  const rows = await fetchAuthorLedgerRows<unknown>("manual-royalties", "statements");
+export async function listMyManualRoyalties(authorId: string, signal?: AbortSignal) {
+  const rows = await fetchAuthorLedgerRows<unknown>("manual-royalties", "statements", signal);
   const statements = rows.map(normalizeStatement);
   if (statements.some((item) => item.authorId !== authorId) || new Set(statements.map((item) => item.id)).size !== statements.length) {
     throw new Error("The backend returned an unexpected author or duplicate statement.");

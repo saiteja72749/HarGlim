@@ -9,7 +9,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import api from "@/lib/api";
 import { getBookAuthorInfo } from "@/lib/utils";
 import { ErrorState } from "@/components/ui/error-state";

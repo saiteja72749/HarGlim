@@ -9,6 +9,8 @@ import { serializeJsonLd } from '@/lib/json-ld';
 import { SiteStructuredData } from '@/components/layout/site-structured-data';
 import { NetworkStatus } from '@/components/layout/network-status';
 import { fetchRecord, MISSING } from '@/lib/fetch-record';
+import { publicSiteContent } from '@/lib/site-content';
+import { metadataDescription } from '@/lib/seo-data';
 
 const baseMetadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
@@ -56,7 +58,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const content = record === MISSING ? null : record;
   const seo = content?.seo;
   const title = typeof seo?.title === 'string' && seo.title.trim() ? seo.title : siteConfig.name;
-  const description = typeof seo?.description === 'string' ? seo.description : undefined;
+  const description = metadataDescription(seo?.description) ?? 'Browse books, discover authors and explore manuscript publishing at Harglim Publishers.';
   const image = typeof seo?.image === 'string' && seo.image.trim() ? seo.image : undefined;
   return {
     ...baseMetadata,
@@ -94,7 +96,7 @@ export default async function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />
-        <Providers initialContent={content === MISSING ? null : content}>
+        <Providers initialContent={content && content !== MISSING ? publicSiteContent(content) : null}>
           <NetworkStatus />
           <SiteStructuredData />
           <Navbar />

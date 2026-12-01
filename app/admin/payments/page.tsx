@@ -6,7 +6,8 @@ import type { OrderRecord, PaymentRecord } from "@/types/commerce-api";
 import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError } from "@/lib/api-error";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import Image from '@/components/ui/backend-image';
 import {
   CreditCard,
@@ -104,7 +105,10 @@ export default function AdminPaymentVerificationPage() {
   const [paymentMethodFilter, setPaymentMethodFilter] = useState("ALL");
   const [providerFilter, setProviderFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const search = useDebouncedValue(searchQuery.trim());
+  const [paginationSelection, setPaginationSelection] = useState({ page: 1, search: "" });
+  const page = paginationSelection.search === search ? paginationSelection.page : 1;
+  const setPage = (nextPage: number) => setPaginationSelection({ page: nextPage, search });
 
   // Detail Modal State
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -112,9 +116,10 @@ export default function AdminPaymentVerificationPage() {
   const [selectedPaymentDetail, setSelectedPaymentDetail] = useState<PaymentDetail | null>(null);
   const [actionReason, setActionReason] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const paymentActionPending = useRef(false);
 
   // Fetch payments list
-  const fetchPayments = useCallback(async () => {
+  const fetchPayments = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(false);
     try {
@@ -124,10 +129,11 @@ export default function AdminPaymentVerificationPage() {
         status: statusFilter,
         paymentMethod: paymentMethodFilter,
         provider: providerFilter,
-        search: searchQuery,
+        search,
       };
 
-      const res = await listAdminPayments(params);
+      const res = await listAdminPayments(params, signal);
+      if (signal?.aborted) return;
       const items = adminRows<PaymentRecord>(res, "payments");
       const pag = res?.data?.pagination || res?.pagination || {
         total: items.length,
@@ -139,16 +145,21 @@ export default function AdminPaymentVerificationPage() {
       setPayments(Array.isArray(items) ? items : []);
       setPagination(pag);
     } catch (caughtError) {
+      if (signal?.aborted) return;
       const err = describeApiError(caughtError);
       console.error("Failed to fetch admin payments queue:", describeApiError(err));
       setError(true);
       toast.error(err.response?.data?.message || "Failed to load payment verification queue.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [page, statusFilter, paymentMethodFilter, providerFilter, searchQuery]);
+  }, [page, statusFilter, paymentMethodFilter, providerFilter, search]);
 
-  useEffect(() => scheduleRequest(fetchPayments), [fetchPayments]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const cancel = scheduleRequest(() => { void fetchPayments(controller.signal); });
+    return () => { cancel(); controller.abort(); };
+  }, [fetchPayments]);
 
   // Open Detail Dialog
   const handleOpenDetail = async (paymentId: string) => {
@@ -181,6 +192,8 @@ export default function AdminPaymentVerificationPage() {
       toast.error("Payment Mongo ID is required to approve.");
       return;
     }
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("approve");
     try {
       const reason = actionReason.trim() || "Admin payment approved";
@@ -188,11 +201,12 @@ export default function AdminPaymentVerificationPage() {
       toast.success("Payment approved successfully! Order status updated to Paid. ✅");
       setActionReason("");
       setDetailModalOpen(false);
-      fetchPayments();
+      await fetchPayments();
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to approve payment.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -203,6 +217,8 @@ export default function AdminPaymentVerificationPage() {
       toast.error("Payment Mongo ID is required to reject.");
       return;
     }
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("reject");
     try {
       const reason = actionReason.trim() || "UTR reference mismatch";
@@ -210,11 +226,12 @@ export default function AdminPaymentVerificationPage() {
       toast.error("Payment rejected successfully. ❌");
       setActionReason("");
       setDetailModalOpen(false);
-      fetchPayments();
+      await fetchPayments();
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to reject payment.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -227,18 +244,21 @@ export default function AdminPaymentVerificationPage() {
     }
 
     if (!confirm("Are you sure you want to cancel this payment intent?")) return;
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("cancel");
     try {
       const reason = actionReason.trim() || "Order cancelled by admin";
       adminResponse(await cancelAdminPayment(paymentId, { reason }));
       toast.success("Payment intent cancelled.");
       setActionReason("");
-      fetchPayments();
+      await fetchPayments();
       if (selectedPaymentDetail) handleOpenDetail(paymentId);
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to cancel payment.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -251,18 +271,21 @@ export default function AdminPaymentVerificationPage() {
     }
 
     if (!confirm("Are you sure you want to manually expire this payment intent?")) return;
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("expire");
     try {
       const reason = actionReason.trim() || "Payment window expired";
       adminResponse(await expireAdminPayment(paymentId, { reason }));
       toast.success("Payment intent set to expired.");
       setActionReason("");
-      fetchPayments();
+      await fetchPayments();
       if (selectedPaymentDetail) handleOpenDetail(paymentId);
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to expire payment.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -274,16 +297,19 @@ export default function AdminPaymentVerificationPage() {
       return;
     }
 
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("retry");
     try {
       adminResponse(await retryAdminVerification(paymentId));
       toast.success("Verification retried.");
-      fetchPayments();
+      await fetchPayments();
       if (selectedPaymentDetail) handleOpenDetail(paymentId);
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to retry verification.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -295,16 +321,19 @@ export default function AdminPaymentVerificationPage() {
       return;
     }
 
+    if (paymentActionPending.current) return;
+    paymentActionPending.current = true;
     setActionLoading("recreate-qr");
     try {
       adminResponse(await recreateAdminQr(paymentId, { force: true, reason: actionReason.trim() || "Admin requested new QR" }));
       toast.success("QR Code recreated successfully!");
-      fetchPayments();
+      await fetchPayments();
       if (selectedPaymentDetail) handleOpenDetail(paymentId);
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       toast.error(err.response?.data?.message || "Failed to recreate QR.");
     } finally {
+      paymentActionPending.current = false;
       setActionLoading(null);
     }
   };
@@ -388,7 +417,7 @@ export default function AdminPaymentVerificationPage() {
         </div>
 
         <Button
-          onClick={fetchPayments}
+          onClick={() => void fetchPayments()}
           variant="outline"
           className="border-[#0F3D3E]/20 text-[#0F3D3E] hover:bg-[#0F3D3E]/5 gap-2"
           disabled={loading}
@@ -408,10 +437,7 @@ export default function AdminPaymentVerificationPage() {
               <Input
                 placeholder="Search UTR, Order #, Email..."
                 value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-9 bg-white border-[#E2E6DF] h-10 rounded-xl"
               />
             </div>
@@ -424,7 +450,7 @@ export default function AdminPaymentVerificationPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="bg-white border-[#E2E6DF] h-10 rounded-xl">
+              <SelectTrigger aria-label="Payment status" className="bg-white border-[#E2E6DF] h-10 rounded-xl">
                 <Filter className="mr-2 h-4 w-4 text-[#5C6E6E]" />
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
@@ -449,7 +475,7 @@ export default function AdminPaymentVerificationPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="bg-white border-[#E2E6DF] h-10 rounded-xl">
+              <SelectTrigger aria-label="Payment method" className="bg-white border-[#E2E6DF] h-10 rounded-xl">
                 <CreditCard className="mr-2 h-4 w-4 text-[#5C6E6E]" />
                 <SelectValue placeholder="Method" />
               </SelectTrigger>
@@ -469,7 +495,7 @@ export default function AdminPaymentVerificationPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="bg-white border-[#E2E6DF] h-10 rounded-xl">
+              <SelectTrigger aria-label="Payment provider" className="bg-white border-[#E2E6DF] h-10 rounded-xl">
                 <Sparkles className="mr-2 h-4 w-4 text-[#5C6E6E]" />
                 <SelectValue placeholder="Provider" />
               </SelectTrigger>
@@ -497,7 +523,7 @@ export default function AdminPaymentVerificationPage() {
               <AlertTriangle className="h-10 w-10 text-rose-500 mx-auto" />
               <h3 className="font-serif font-bold text-lg text-[#0F3D3E]">Error Loading Payments</h3>
               <p className="text-sm text-[#5C6E6E]">Unable to fetch payments queue from backend API.</p>
-              <Button onClick={fetchPayments} className="bg-[#0F3D3E] text-white">
+              <Button onClick={() => void fetchPayments()} className="bg-[#0F3D3E] text-white">
                 Retry Now
               </Button>
             </div>
@@ -597,7 +623,7 @@ export default function AdminPaymentVerificationPage() {
                                 <Button
                                   size="sm"
                                   onClick={() => paymentId && handleApprove(paymentId)}
-                                  disabled={!paymentId || actionLoading === "approve"}
+                                  disabled={!paymentId || Boolean(actionLoading)}
                                   className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] h-7 px-2.5 rounded-lg gap-1 font-semibold"
                                 >
                                   <CheckCircle2 className="h-3 w-3" />
@@ -608,7 +634,7 @@ export default function AdminPaymentVerificationPage() {
                                   size="sm"
                                   variant="destructive"
                                   onClick={() => paymentId && handleReject(paymentId)}
-                                  disabled={!paymentId || actionLoading === "reject"}
+                                  disabled={!paymentId || Boolean(actionLoading)}
                                   className="text-[11px] h-7 px-2.5 rounded-lg gap-1 font-semibold"
                                 >
                                   <XCircle className="h-3 w-3" />
@@ -638,7 +664,7 @@ export default function AdminPaymentVerificationPage() {
                   variant="outline"
                   size="sm"
                   disabled={page <= 1}
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
+                  onClick={() => setPage(Math.max(page - 1, 1))}
                   className="h-8 border-[#E2E6DF] text-xs gap-1"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -648,7 +674,7 @@ export default function AdminPaymentVerificationPage() {
                   variant="outline"
                   size="sm"
                   disabled={page >= pagination.pages}
-                  onClick={() => setPage((prev) => Math.min(prev + 1, pagination.pages))}
+                  onClick={() => setPage(Math.min(page + 1, pagination.pages))}
                   className="h-8 border-[#E2E6DF] text-xs gap-1"
                 >
                   <span>Next</span>

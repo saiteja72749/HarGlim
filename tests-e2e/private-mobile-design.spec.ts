@@ -16,7 +16,7 @@ const groups: ReadonlyArray<{
 }> = [
   { role: 'READER', landing: '/dashboard', navigation: 'reader', routes: {
     '/dashboard': [/\/users\/[^/]+\/orders$/],
-    '/dashboard/orders': [/\/users\/[^/]+\/orders$/, /\/users\/[^/]+\/shipments$/, /\/users\/[^/]+\/payments$/],
+    '/dashboard/orders': [/\/users\/[^/]+\/orders$/],
     '/dashboard/payments': [/\/users\/[^/]+\/payments$/],
     '/dashboard/wishlist': [/\/users\/[^/]+\/wishlist$/],
     '/dashboard/library': [/\/users\/[^/]+\/library$/],
@@ -24,11 +24,11 @@ const groups: ReadonlyArray<{
     '/dashboard/become-author': [/\/users\/me\/author-application$/],
   } },
   { role: 'AUTHOR', landing: '/author', navigation: 'author', routes: {
-    '/author': [/\/authors\/me\/dashboard$/],
+    '/author': [/\/authors\/me\/manual-royalties$/],
     '/author/books': [/\/authors\/me\/books$/],
     '/author/manuscripts': [/\/authors\/me\/books$/],
     '/author/manuscripts/new': [/\/publish-packages$/],
-    '/author/analytics': [/\/authors\/me\/analytics$/],
+    '/author/analytics': [/\/authors\/me\/manual-royalties$/],
     '/author/royalties': [/\/authors\/me\/manual-royalties$/],
     '/author/settings': [/\/users\/me$/, /\/authors\/me\/payment-details$/],
   } },
@@ -44,7 +44,7 @@ const groups: ReadonlyArray<{
     '/admin/inventory': [/\/admin\/operations\/inventory\/low-stock$/],
     '/admin/invoices': [/\/admin\/invoices$/],
     '/admin/manuscripts': [/\/admin\/publish-requests$/],
-    '/admin/orders': [/\/admin\/orders$/, /\/admin\/shipments$/],
+    '/admin/orders': [/\/admin\/orders$/],
     '/admin/packages': [/\/admin\/publish-packages$/],
     '/admin/payments': [/\/admin\/operations\/payments$/],
     '/admin/reviews': [/\/admin\/reviews$/],

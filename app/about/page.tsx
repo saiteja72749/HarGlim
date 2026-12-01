@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Link from 'next/link';
+import Link from '@/components/ui/navigation-link';
 import { Button } from '@/components/ui/button';
 import { BookOpen, Users, Target, Heart, Sparkles } from "lucide-react";
 import { Card } from "@/components/ui/card";

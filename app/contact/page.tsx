@@ -96,7 +96,7 @@ export default function ContactPage() {
         subject: formState.inquiryType,
         message: formState.message.trim(),
         page: "/contact",
-      });
+      }, { publicRead: true });
       if (data?.success === false || data?.status === "error" || data?.status === "failed") {
         throw new Error("The server did not accept the message.");
       }

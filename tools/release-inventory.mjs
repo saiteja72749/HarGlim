@@ -89,7 +89,7 @@ for (const file of files) {
   }
   visit(source);
   modules.push({ file: screen.file, imports, endpoints: screen.endpoints });
-  if (file.endsWith('page.tsx')) screens.push(screen);
+  if (/^app\/(?:.*\/)?page\.tsx$/.test(screen.file)) screens.push(screen);
 }
 for (const screen of screens) {
   const visited = new Set();

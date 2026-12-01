@@ -12,7 +12,7 @@ import { getBookAuthorInfo } from "@/lib/utils";
 import { createAuthorUser } from "@/lib/admin-authors";
 import { accountId, adminUserRecord } from "@/lib/admin-account-api";
 import { ArrowLeft, Save, Upload, Plus } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -213,7 +213,6 @@ export default function EditBookPage() {
           } else {
             setAuthorType("existing");
             setSelectedAuthorName(resolvedAuthorName);
-            setAuthorSearchQuery(resolvedAuthorName);
           }
 
           let initialCatName = "";
@@ -618,7 +617,6 @@ export default function EditBookPage() {
                     const found = authorsList.find((a) => (a._id) === val);
                     if (found) {
                       setSelectedAuthorName(found.name || "");
-                      setAuthorSearchQuery(found.email || found.name || authorSearchQuery);
                       setFormData((prev) => ({ ...prev, authorName: found.name || "" }));
                     }
                   }}
@@ -657,6 +655,7 @@ export default function EditBookPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                {selectedAuthorId && selectedAuthorName && <p className="text-xs font-medium">Selected author: {selectedAuthorName}</p>}
                 <p className="text-[11px] text-[#5C6E6E] pt-1">
                   The book will be linked to this registered author profile and show in their public author page.
                 </p>

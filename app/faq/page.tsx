@@ -4,7 +4,7 @@ import { record } from "@/lib/api-error";
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { Button } from "@/components/ui/button";
 import { useSiteContent } from "@/context/site-content-context";
 
@@ -106,7 +106,7 @@ export default function FAQPage() {
             Can&apos;t find the answer you&apos;re looking for? Our support team is here to help.
           </p>
           <div className="flex gap-4 justify-center pt-2">
-            <Button asChild><Link href="/contact">Contact Support</Link></Button>
+            <Button asChild><Link href="/contact" prefetch={false}>Contact Support</Link></Button>
           </div>
         </div>
       </section>

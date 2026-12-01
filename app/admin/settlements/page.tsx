@@ -256,7 +256,7 @@ export default function AdminSettlementsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant={activeTab === "settlements" ? "default" : "outline"}
             onClick={() => setActiveTab("settlements")}
@@ -273,7 +273,7 @@ export default function AdminSettlementsPage() {
             <Plus className="h-4 w-4" />
             <span>Preview & Create</span>
           </Button>
-          <Button variant="ghost" size="icon" onClick={loadSettlements} title="Refresh">
+          <Button variant="ghost" size="icon" onClick={loadSettlements} aria-label="Refresh settlements">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>

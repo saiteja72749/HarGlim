@@ -32,7 +32,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import toast from "react-hot-toast";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import api from "@/lib/api";
 import { fetchBackendCategories } from "@/lib/categories";
 import { useBookCategories } from "@/hooks/use-book-categories";

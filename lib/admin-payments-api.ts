@@ -49,7 +49,7 @@ export interface RecreateQrPayload {
  * 1. List Payments For Admin Queue
  * GET /admin/operations/payments
  */
-export async function listAdminPayments(params: AdminPaymentQueryParams = {}) {
+export async function listAdminPayments(params: AdminPaymentQueryParams = {}, signal?: AbortSignal) {
   const queryParams: Record<string, unknown> = {};
   if (params.page) queryParams.page = params.page;
   if (params.limit) queryParams.limit = params.limit;
@@ -61,7 +61,7 @@ export async function listAdminPayments(params: AdminPaymentQueryParams = {}) {
   if (params.search?.trim()) queryParams.search = params.search.trim();
   if (params.sort) queryParams.sort = params.sort;
 
-  const { data } = await api.get('/admin/operations/payments', { params: queryParams, cache: "no-store" });
+  const { data } = await api.get('/admin/operations/payments', { params: queryParams, cache: "no-store", signal });
   return data;
 }
 

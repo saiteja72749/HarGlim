@@ -4,7 +4,7 @@ import type { UserContextData } from "@/types";
 import { describeApiError } from "@/lib/api-error";
 
 import { useState, Suspense } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, Mail, Lock, User, BookOpen, ArrowLeft, Sparkles } from "lucide-react";
@@ -94,7 +94,7 @@ function RegisterFormContent() {
         name: formData.name.trim(),
         email: formData.email.trim(),
         password: formData.password,
-      });
+      }, { publicRead: true });
 
       toast.success("Account created! Signing you in...", {
         duration: 2000,
@@ -105,7 +105,7 @@ function RegisterFormContent() {
       const { data: loginRes } = await api.post("/auth/login", {
         email: formData.email.trim(),
         password: formData.password,
-      });
+      }, { publicRead: true });
 
       const authData = loginRes.data || loginRes;
       const { user, token, refreshToken, refreshTokenExpiresAt } = authData;

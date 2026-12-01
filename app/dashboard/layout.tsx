@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { usePathname } from "next/navigation";
 import { BookOpen, CreditCard, Heart, LayoutDashboard, Menu, PenTool, ShoppingBag, User } from "lucide-react";
 import { AuthGuard } from "@/components/auth/auth-guard";

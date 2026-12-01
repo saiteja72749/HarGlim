@@ -4,51 +4,47 @@ Use `npm run generate:api-types` to regenerate the separate OpenAPI type file. U
 
 For the handover reports, download the live spec to `test-suite-results/handover-openapi-live.json`, set `HARGLIM_OPENAPI_PATH` and `HARGLIM_INVENTORY_PATH` to that spec and `test-suite-results/handover-inventory.json`, then run `node tools/release-inventory.mjs` and `node tools/handover-report.mjs`. The handover HTML dashboard is separate from the existing generated reports.
 
-The local Chromium tests under `tests-e2e/handover.spec.ts` intercept browser APIs for terms, metrics, readiness and courier capabilities. They abort writes. Use the separate production read evidence and authorized staging workflows to verify actual persistence.
+The local Chromium tests under `tests-e2e/handover.spec.ts` intercept browser APIs for terms, metrics, readiness, courier capabilities and payment decisions. Mutations that a case exercises use synthetic records. Use the separate production read evidence and authorized staging workflows to verify actual persistence.
 
 The current [frontend/API report](api-audit/frontend-api-report.html) pairs the contract inventory with validation results. Regenerate with `node tools/release-inventory.mjs` and `node tools/frontend-report.mjs` after checks finish. Contract examples are omitted from that report: JSON schemas describe types and required fields without fabricated business values.
 
 The generators use the checked-in contract by default. For an audit of the deployed contract, download [Swagger JSON](https://harglimpublish-backend.onrender.com/api/docs.json) into `test-suite-results/openapi-live.json` and set `HARGLIM_OPENAPI_PATH` to that file before running both generators. Set `HARGLIM_INVENTORY_PATH` to a separate output path when preserving existing inventory changes.
 
-Unit tests run in isolated Node workers. Authentication/cart persistence use Node's native Web Storage API with the test-only flags configured in `vitest.config.mts`; the backing file stays under ignored `test-suite-results/`. One worker and sequential files prevent storage interference. Storage tests use native Web Storage. Isolated response-handling tests use a synthetic Axios adapter or mock the client read/write calls. Node 22.13 supports these flags ([official CLI reference](https://nodejs.org/download/release/v22.13.0/docs/api/cli.html#--experimental-webstorage)). Real Chromium integration tests cover browser authentication, cross-tab logout, cart interactions, debouncing and offline/reconnect recovery.
+Unit tests run in isolated Node workers. Authentication and cart persistence use Node's native Web Storage API with the test-only flags configured in `vitest.config.mts`. The backing file stays under ignored `test-suite-results/`. Isolated response-handling tests use a synthetic Axios adapter or mock the client read and write calls. Node 22.13 supports these flags. [Node.js CLI reference](https://nodejs.org/download/release/v22.13.0/docs/api/cli.html#--experimental-webstorage)
 
 Use Node.js 22.13 or newer (the production build uses Node 22). Install dependencies with `npm ci`, then install the browser once with `npx playwright install chromium`. Reinstall Chromium after a Playwright upgrade. Vitest uses the ESM `vitest.config.mts` configuration.
 
 Create the Git-ignored `.env.test.local` with `E2E_AUTHOR_EMAIL` and `E2E_AUTHOR_PASSWORD` for a real author test account. Set `E2E_READER_EMAIL` and `E2E_READER_PASSWORD` for the reader account sweep, and `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` for authenticated admin coverage. Use a reader who has neither author nor admin access. Never commit this file or put credentials in `NEXT_PUBLIC_*` variables.
 
-Run every check with:
+## Local production verification
+
+Use Node 26 for this verification suite and install the pinned dependencies and Chromium.
 
 ```sh
+npm ci
+npx playwright install chromium
 npm run test:all
 ```
 
-The runner executes all Vitest unit tests, repository lint, a production build (including TypeScript validation), and all Chromium Playwright tests against that build. Checks run sequentially to reduce resource contention on Windows. Unit tests use one thread to avoid child-process worker startup timeouts. Browser tests are skipped when the production build fails; the overall command exits unsuccessfully if any check fails or is skipped.
+The master command starts a loopback fixture on port 3766 and a production frontend on port 3770. It runs Vitest with coverage, ESLint, a production build, TypeScript, and the local Playwright specs. The browser stage runs the 69-route request and responsive audit, representative axe checks and mobile Lighthouse. Both ports need to be free. Fixture approval, rejection, checkout and UTR operations remain on the workstation. The fixture server rejects unhandled write requests.
 
-Results and individual logs are written to `test-suite-results/summary.json` and `test-suite-results/*.log`. Playwright saves its HTML report in `playwright-report/`; open it with `npx playwright show-report`. Failed public browser tests retain screenshots and traces in `test-results/`. Traces are disabled for authenticated tests to keep real session tokens out of artifacts. Every browser test also checks for uncaught JavaScript errors. These generated files are ignored by Git.
+Generated evidence is in `test-suite-results/`. The step status is in `summary.json`, the Playwright test cases in `browser.json`, the route trace in `production-final-requests.json`, the coverage summary in `coverage/coverage-summary.json` and the lab metrics in `lighthouse-mobile.json`. Use a fresh `npm run test:all` after application changes. A verification build uses the fixture API URL. Run the normal release build with the deployment configuration for promotion.
 
-The default full run requires port 3000 to be free. It starts and stops its own production server. `NEXT_PUBLIC_API_URL` is read from the existing Next.js environment files during the build.
-
-If an environment problem interrupts the run, fix it and use `npm run test:all -- --retry-failed` to rerun unsuccessful stages while preserving the previous successful results and logs. Use this option only when application source and dependencies have not changed since those successful checks; otherwise run the full command again.
-
-Framework security notices remain visible in the build log and count as build failures when Next.js exits unsuccessfully. Review the upgrade recommendation; the runner does not suppress these notices or change dependencies. If Next.js explicitly permits a normal retry, `--retry-failed` can repeat the build stage.
-
-## Individual checks
-
-To discover the entire browser suite without starting the site, calling the backend, or executing tests:
+Individual commands
 
 ```sh
-npm run test:e2e -- --list --reporter=list
-```
-
-```sh
-npm test -- --pool=threads --maxWorkers=1
 npm run lint
-npx tsc --noEmit
+npm run typecheck
+npm run test:coverage
 npm run build
-npm run test:e2e
+npm run test:e2e -- --list --reporter=list
+npm audit --omit=dev --audit-level=high
+npm run test:load -- --plan
 ```
 
-`npm run test:e2e` normally starts a development server. The full suite selects production mode with `PLAYWRIGHT_SERVER_MODE=production` after building, avoiding compilation delays during individual browser tests.
+Live integration and the staging matrix below are separate. For a public read-only smoke against the already deployed website, set `PLAYWRIGHT_EXTERNAL_SERVER=1` and `PLAYWRIGHT_BASE_URL=https://harglimpublishers.com`, then limit the test selection to the public read cases in the relevant specs. For real authenticated tests use approved test accounts in the ignored environment file and verify the candidate against an authorized staging API.
+
+For load tests set `HARGLIM_STAGING_AUTHORIZED=1`, `HARGLIM_STAGING_URL`, and the approved `HARGLIM_STAGING_MAX_USERS`. The default stage is 10 users. Set `HARGLIM_STAGING_BOOK_SLUG` to a valid staging book for its detail workload. Set `HARGLIM_STAGING_API_URL` with an isolated Reader or Author token to enable protected reads. An optional `HARGLIM_STAGING_READER_ID` includes the reader order list. The script uses GETs, prevents redirects, and stops escalation on a 429 or excessive errors. Production hostnames are rejected.
 
 ## Website acceptance suite
 
@@ -96,7 +92,7 @@ Unit tests cover pure author access and publishing rules, dashboard normalizatio
 
 Author browser tests sign in to the real backend and use its genuine author session. Dashboard totals, catalog records, analytics, royalties, CSV export, statements, settings, and mobile navigation are verified against actual API responses. No request interception, synthetic sessions, invented books, or forced server errors are used. Missing author credentials fail the integration run rather than silently substituting fixtures. The admin check is explicitly skipped when no real admin account is configured.
 
-Live-response assertions allow 15 seconds; author sign-in allows 45 seconds to match the API timeout. The full runner redacts configured test passwords and JWTs from logs and text report artifacts, including Playwright failure snapshots. Keep all generated reports private even with this redaction because they may contain real account and business data.
+Live-response assertions allow 15 seconds. Author sign-in allows 45 seconds to match the API timeout. Keep live logs, traces and screenshots private. The master fixture runner performs text redaction for its own output and artifacts. Live runs can contain real account and business data.
 
 Browser tests pause five seconds before each case to respect the shared backend's request limit. A page issues several real requests, so this pacing prevents a fast local browser from flooding the live service. HTTP 429 responses still fail the suite; no rate limits or responses are bypassed.
 

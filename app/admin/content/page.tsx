@@ -34,7 +34,7 @@ import toast from "react-hot-toast";
 import { useAuthStore } from "@/store/auth-store";
 import api from "@/lib/api";
 import { uploadImage } from "@/lib/image-upload";
-import { fetchOwnProfile, updateOwnProfile } from "@/lib/user-profile";
+import { updateOwnProfile } from "@/lib/user-profile";
 
 type SaveStatus = "saved" | "pending" | "saving" | "invalid" | "error";
 
@@ -67,19 +67,21 @@ export default function AdminContentPage() {
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
 
   // Profile data belongs to the signed-in user, separate from public CMS content.
-  const [adminProfileImage, setAdminProfileImage] = useState("");
+  const [adminProfileImage, setAdminProfileImage] = useState(user?.profilePicture ?? user?.profileImage ?? "");
   const [adminContent, setAdminContent] = useState<Partial<SiteContent> | null>(null);
   const [adminLoadFailed, setAdminLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
-    Promise.all([api.get("/admin/content", { cache: "no-store" }), fetchOwnProfile()])
-      .then(([{ data }, profile]) => {
+    const controller = new AbortController();
+    api.get("/admin/content", { cache: "no-store", signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
         const document = data?.data ?? data;
-        setAdminProfileImage(profile.profilePicture ?? '');
         setAdminContent(fromBackendContent(document));
         setAdminLoadFailed(false);
       })
-      .catch(() => setAdminLoadFailed(true));
+      .catch(() => { if (!controller.signal.aborted) setAdminLoadFailed(true); });
+    return () => controller.abort();
   }, [loadAttempt]);
 
   // Server content (first load, a save, or another admin's save) replaces the form only while it
@@ -102,8 +104,8 @@ export default function AdminContentPage() {
       try {
         const profile = data.adminProfileImage !== baselineRef.current.adminProfileImage
           ? await updateOwnProfile({ profilePicture: data.adminProfileImage ?? '' })
-          : await fetchOwnProfile();
-        const confirmedPhoto = profile.profilePicture ?? '';
+          : null;
+        const confirmedPhoto = profile ? profile.profilePicture ?? '' : baselineRef.current.adminProfileImage ?? '';
         setAdminProfileImage(confirmedPhoto);
         commitBaseline({ ...baselineRef.current, adminProfileImage: confirmedPhoto });
         setFormData((current) => current.adminProfileImage === data.adminProfileImage ? { ...current, adminProfileImage: confirmedPhoto } : current);

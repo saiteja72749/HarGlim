@@ -7,6 +7,10 @@ const reader = { _id: readerId, name: "Test Reader", email: "reader@example.inva
 const book = { _id: bookId, title: "Fixture book", slug: "fixture-book", price: 400, format: "paperback", stock: 5 };
 const viewportWidths = [320, 375, 390, 430, 768, 1024, 1280, 1440, 1920];
 
+test.beforeEach(({ baseURL }) => {
+  test.skip(!baseURL || !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(baseURL), 'Checkout fixtures require an isolated local frontend.');
+});
+
 async function mockReader(page: Page, options: { orderError?: boolean; orderErrorOnce?: boolean; paidAccess?: boolean } = {}) {
   await page.addInitScript(({ reader, book }) => {
     if (!localStorage.getItem("auth-storage")) {
@@ -81,10 +85,11 @@ async function fillAddress(page: Page) {
 }
 
 test("manual UPI checkout uses the server total and a UTR remains pending", async ({ page }) => {
-  const { requests, verifyPayment } = await mockReader(page);
+  const { requests, orderAttempts, verifyPayment } = await mockReader(page);
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/checkout/checkout");
   await fillAddress(page);
+  await page.getByLabel('Email address').fill('delivery@example.invalid');
   await expect(page.getByRole("checkbox", { name: "Save this as my default address" })).not.toBeChecked();
   await page.getByLabel("PIN or postal code").fill("00000");
   await page.getByRole("button", { name: "Confirm Order" }).click();
@@ -93,6 +98,10 @@ test("manual UPI checkout uses the server total and a UTR remains pending", asyn
   await page.getByLabel("PIN or postal code").fill("500038");
   await page.getByRole("button", { name: "Confirm Order" }).dblclick();
   await expect(page.getByRole("heading", { name: "Complete payment" })).toBeVisible();
+  expect(orderAttempts).toEqual([expect.objectContaining({ body: expect.objectContaining({
+    customerEmail: 'delivery@example.invalid', customerPhone: '9876543210',
+    shippingAddress: expect.objectContaining({ email: 'delivery@example.invalid', phone: '9876543210', addressLine1: '12 Example Road' }),
+  }) })]);
   await expect(page.getByText(/Amount payable.*475/)).toBeVisible();
   await expect(page.getByText("Fixture Merchant")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open UPI app" })).toHaveAttribute("href", "upi://pay?pa=fixture%40example&pn=Fixture%20Merchant&am=475.00");

@@ -5,7 +5,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useEffect, useState } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { Package, Truck, Clock, CheckCircle2, ChevronRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -21,8 +21,7 @@ import {
 } from "@/lib/order-status";
 
 export function RecentOrdersSection() {
-  const { user } = useAuthStore();
-  const userId = user?._id || user?.id;
+  const userId = useAuthStore((state) => state.contextVerified ? state.user?._id || state.user?.id : undefined);
   const [result, setResult] = useState<{ userId: string; orders: OrderRecord[] }>();
   const orders = result?.userId === userId ? result?.orders : undefined;
 

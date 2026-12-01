@@ -3,7 +3,7 @@
 import { scheduleRequest } from "@/lib/schedule-request";
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import Image from '@/components/ui/backend-image';
 import {
   BookOpen,
@@ -26,7 +26,7 @@ import { PackageCard } from "@/components/packages/package-card";
 import { SpotlightSection } from "@/components/spotlight/spotlight-section";
 import { fetchPublicStats } from "@/lib/public-stats";
 import { useAuthStore } from "@/store/auth-store";
-import api from "@/lib/api";
+import { getPublic } from "@/lib/api";
 import { parseCollectionPage } from "@/lib/catalog-data";
 
 /** Cloudinary covers resized for the hero (other hosts are used as they are). */
@@ -65,8 +65,7 @@ export default function PublishPage() {
   // Hero showcase: the newest published books that have a cover.
   const [showcase, setShowcase] = useState<{ _id: string; slug?: string; title: string; coverImage: string }[]>([]);
   useEffect(() => {
-    api
-      .get("/books", { params: { limit: 8 } })
+    getPublic("/books", { params: { limit: 8 } })
       .then(({ data }) => {
         const { items } = parseCollectionPage<{ _id: string; slug?: string; title: string; coverImage: string }>(data, "books");
         setShowcase(items.filter((book) => typeof book.coverImage === "string" && /^(https?:\/\/|\/(?!\/))/.test(book.coverImage)).slice(0, 3));
@@ -324,7 +323,7 @@ export default function PublishPage() {
                 Try again
               </Button>
             ) : (
-              <Button className="bg-[#0F3D3E] hover:bg-[#174C4D] text-white font-bold" asChild><Link href="/contact" className="inline-block">Contact us</Link></Button>
+              <Button className="bg-[#0F3D3E] hover:bg-[#174C4D] text-white font-bold" asChild><Link href="/contact" prefetch={false} className="inline-block">Contact us</Link></Button>
             )}
           </div>
         )}

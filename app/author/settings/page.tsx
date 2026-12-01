@@ -4,7 +4,7 @@ import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError, mutationErrorMessage, record, writeOutcomeUncertain } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useAuthStore } from "@/store/auth-store";
 import api from "@/lib/api";
 import { AuthorAvatar } from "@/components/authors/author-avatar";

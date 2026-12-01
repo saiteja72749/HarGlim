@@ -52,8 +52,8 @@ const clean = (address: Partial<SavedAddress>): SavedAddress => {
   return out as unknown as SavedAddress;
 };
 
-export async function fetchSavedAddresses(): Promise<SavedAddress[]> {
-  const { data } = await api.get("/users/me/addresses", { cache: "no-store" });
+export async function fetchSavedAddresses(signal?: AbortSignal): Promise<SavedAddress[]> {
+  const { data } = await api.get("/users/me/addresses", { cache: "no-store", signal });
   const list = [data?.data?.addresses, data?.data, data?.addresses, data].find(Array.isArray);
   if (!list || data?.success === false) throw new Error("The server did not return saved addresses.");
   return list;

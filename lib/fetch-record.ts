@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { cache } from 'react';
-import { isRejectedEnvelope } from '@/lib/api-error';
+import { isRejectedEnvelope, record } from '@/lib/api-error';
 import { API_URL } from '@/config/backend.mjs';
 
 /** The backend answered 404: the record does not exist. */
@@ -14,20 +14,24 @@ export const notFoundMetadata: Metadata = { title: { absolute: 'Page Not Found |
  * Returns MISSING on a backend 404 so the layout can call notFound() before anything streams,
  * and null on network or server errors so the page still renders and loads the data itself.
  */
-const readRecord = cache(async (path: string): Promise<Record<string, unknown> | null | typeof MISSING> => {
-  const res = await fetch(`${API_URL}${path}`, { next: { revalidate: 300, tags: path === '/content' ? ['public-content'] : undefined }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+export const fetchPublicEnvelope = cache(async (path: string): Promise<unknown> => {
+  const liveBook = /^\/books\/[^/]+$/.test(path);
+  const policy = liveBook ? { cache: 'no-store' as const } : { next: { revalidate: 300, tags: path === '/content' ? ['public-content'] : undefined } };
+  const res = await fetch(`${API_URL}${path}`, { ...policy, signal: AbortSignal.timeout(15_000), redirect: 'error' }).catch(() => null);
   if (res?.status === 404) return MISSING;
   if (!res?.ok) return null;
   try {
-    const data = await res.json();
+    const data: unknown = await res.json();
     if (isRejectedEnvelope(data)) return null;
-    const value: unknown = data?.data ?? data;
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    return data;
   } catch {
     return null;
   }
 });
 
 export async function fetchRecord<T = Record<string, unknown>>(path: string): Promise<T | null | typeof MISSING> {
-  return await readRecord(path) as T | null | typeof MISSING;
+  const envelope = await fetchPublicEnvelope(path);
+  if (envelope === MISSING) return MISSING;
+  const value = record(envelope).data ?? envelope;
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as T : null;
 }

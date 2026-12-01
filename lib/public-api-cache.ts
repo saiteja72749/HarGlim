@@ -12,6 +12,7 @@ const policies: Array<[RegExp, number]> = [
   [/^\/books(?:\/[^/]+\/related)?$/, 20_000],
   [/^\/books\/[^/]+$/, 0],
   [/^\/search$/, 15_000],
+  [/^\/spotlights$/, 30_000],
   [/^\/stats\/public$/, 60_000],
 ];
 

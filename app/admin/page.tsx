@@ -8,7 +8,7 @@ import { describeApiError } from "@/lib/api-error";
 
 
 import { useState, useEffect } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import api from "@/lib/api";
 import { ErrorState } from "@/components/ui/error-state";
 import {
@@ -51,11 +51,11 @@ export default function AdminDashboard() {
       const recentOrders = dashboard?.recentOrders ?? dashboard?.orders;
       const recentAuthors = dashboard?.recentAuthorApplications ?? dashboard?.authorApplications;
       const [orders, authors] = await Promise.all([
-        Array.isArray(recentOrders) && recentOrders.length
+        Array.isArray(recentOrders)
           ? recentOrders
           : api.get("/admin/orders", { params: { limit: 5, sort: "-createdAt" }, cache: "no-store" })
             .then(({ data }) => adminRows<OrderRecord>(data, "orders")).catch(() => null),
-        Array.isArray(recentAuthors) && recentAuthors.length
+        Array.isArray(recentAuthors)
           ? recentAuthors
           : api.get("/admin/author-applications", { cache: "no-store" })
             .then(({ data }) => adminRows<NonNullable<DashboardData["recentAuthors"]>[number]>(data, "applications")).catch(() => null),
@@ -120,7 +120,7 @@ export default function AdminDashboard() {
       </div>
 
       {/* 1. TOP CARDS (Strictly matching prompt) */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 [overflow-wrap:anywhere] sm:grid-cols-2 xl:grid-cols-4">
         {/* Pending Payments */}
         <Link href="/admin/payments" prefetch={false}>
           <Card className="bg-amber-500/10 border-2 border-amber-500/30 hover:border-amber-500/60 shadow-xs hover:shadow-md transition-all rounded-2xl cursor-pointer">
@@ -208,7 +208,7 @@ export default function AdminDashboard() {
           <Sparkles className="h-4 w-4 text-[#D4AF37]" />
           <span>Quick Admin Actions</span>
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 gap-4 [overflow-wrap:anywhere] sm:grid-cols-2 xl:grid-cols-4">
           {/* Verify Payments */}
           <Link href="/admin/payments" prefetch={false}>
             <Card className="bg-white border-2 border-[#D4AF37]/50 hover:border-[#D4AF37] shadow-xs hover:shadow-md transition-all rounded-2xl cursor-pointer group">

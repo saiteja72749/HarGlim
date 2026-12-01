@@ -14,6 +14,11 @@ export function uniqueBooks(books: Book[]): Book[] {
   });
 }
 
+export function featuredBooks(books: Book[]) {
+  return uniqueBooks(books).filter((book) => (book.isFeatured === true || book.featured === true) &&
+    typeof book.slug === 'string' && book.slug.trim() && typeof book.title === 'string' && book.title.trim());
+}
+
 export async function fetchCatalogPage(query: CatalogQuery, signal: AbortSignal) {
   const { data } = await getPublic("/books", { params: catalogParams(query), signal });
   const { items, pages } = parseCollectionPage<Book>(data, "books");

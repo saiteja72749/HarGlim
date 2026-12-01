@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import toast from "react-hot-toast";
 import { AuthorAvatar } from "@/components/authors/author-avatar";
 import { Button } from "@/components/ui/button";

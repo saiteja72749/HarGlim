@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { usePathname } from "next/navigation";
 import { Menu, Search, ShoppingCart } from "lucide-react";
 import Image from "@/components/ui/backend-image";

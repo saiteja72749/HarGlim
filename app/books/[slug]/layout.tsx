@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation';
 import { fetchRecord, MISSING, notFoundMetadata } from '@/lib/fetch-record';
 import { serializeJsonLd } from '@/lib/json-ld';
 import { getBookAuthorInfo } from '@/lib/utils';
-import { bookPresentation } from '@/lib/book-presentation';
+import { bookPresentation, publishedNumber } from '@/lib/book-presentation';
 import { metadataDescription } from '@/lib/seo-data';
 
 type Props = {
@@ -54,7 +54,7 @@ export default async function BookLayout({ children, params }: Props) {
   if (!book) return <>{children}</>;
 
   const author = getBookAuthorInfo(book);
-  const { price } = bookPresentation(book);
+  const { price, outOfStock } = bookPresentation(book);
   const canonical = `${APP_URL}/books/${encodeURIComponent(book.slug || resolvedParams.slug)}`;
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -67,14 +67,21 @@ export default async function BookLayout({ children, params }: Props) {
     image: book.coverImage,
     description: book.description,
     isbn: book.isbn,
-    offers: price !== null ? {
+  };
+  const product = price !== null ? {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: book.title,
+    image: book.coverImage || undefined,
+    description: metadataDescription(book.description),
+    offers: {
       '@type': 'Offer',
       price,
       priceCurrency: 'INR',
-      availability: typeof book.stock === 'number' ? (book.stock - (book.reservedStock ?? 0) > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock') : undefined,
+      availability: publishedNumber(book.stock) === null ? undefined : outOfStock ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
       url: canonical,
-    } : undefined,
-  };
+    },
+  } : null;
 
   const breadcrumbsJsonLd = {
     '@context': 'https://schema.org',
@@ -104,6 +111,7 @@ export default async function BookLayout({ children, params }: Props) {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
+      {product && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(product) }} />}
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbsJsonLd) }} />
       {children}
     </>

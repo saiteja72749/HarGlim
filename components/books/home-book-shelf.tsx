@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { CompactBookCover } from "@/components/books/compact-book-cover";
 import { Button } from "@/components/ui/button";

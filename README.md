@@ -1,6 +1,6 @@
 # Harglim Publishers 📚
 
-Production release approval is pending. See [PRODUCTION_RELEASE_AUDIT.md](PRODUCTION_RELEASE_AUDIT.md) for current security findings, backend contracts, verification evidence, and staging/admin blockers.
+Production release approval is pending. See the [current production audit](api-audit/FRONTEND_PRODUCTION_AUDIT.md) for the release candidate, test evidence and staging blockers.
 
 Welcome to the **Harglim Publishers** platform—a next-generation digital publishing and e-commerce ecosystem built for modern readers, authors, and administrators. 
 
@@ -16,7 +16,7 @@ The application is structured into interconnected portals, featuring strict **Ro
 A beautifully designed, fast, and SEO-optimized storefront for book discovery and purchasing.
 - **Advanced SEO (JSON-LD):** Implements professional-grade Schema.org structured data, canonical URLs, and dynamic sitemaps so Google can display Rich Snippets for books and author profiles.
 - **Dynamic Catalog:** Browse books with advanced filtering by category, format, and price (`/books`).
-- **Seamless Checkout Pipeline:** State-managed shopping cart ready for payment gateway integration (`/checkout/*`).
+- **Manual UPI checkout:** The backend confirms the order and payable amount. A reader submits a UTR for Admin verification (`/checkout/*`).
 - **Reader Dashboard:** A secure space for users to track orders, manage their digital library, and save wishlists (`/dashboard/*`).
 
 ### ✍️ The Author Ecosystem

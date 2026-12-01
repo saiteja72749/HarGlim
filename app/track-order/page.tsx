@@ -5,7 +5,7 @@ import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError } from "@/lib/api-error";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Clock, ExternalLink, Loader2, Package, Search, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ function TrackOrderContent() {
     setState("loading");
     setResult(null);
     try {
-      const { data } = await api.get(`/orders/track/${encodeURIComponent(value)}`, { cache: "no-store" });
+      const { data } = await api.get(`/orders/track/${encodeURIComponent(value)}`, { cache: "no-store", publicRead: true });
       setResult(data?.data || data);
       setState("found");
     } catch (caughtError) {

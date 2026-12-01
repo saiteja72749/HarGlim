@@ -1,7 +1,7 @@
 "use client";
 
 import { record } from "@/lib/api-error";
-import Link from 'next/link';
+import Link from '@/components/ui/navigation-link';
 import { useSiteContent, type SiteContent } from '@/context/site-content-context';
 import { readSection, type PageSectionKey } from '@/lib/page-content';
 
@@ -42,7 +42,7 @@ export function PublishedContentPage({ title, summaryKey, sections }: {
             })}
           </section>
         ))}
-        <Link href="/contact" className="inline-block font-semibold text-primary underline">Contact Harglim</Link>
+        <Link href="/contact" prefetch={false} className="inline-block font-semibold text-primary underline">Contact Harglim</Link>
       </div>
     </div>
   );

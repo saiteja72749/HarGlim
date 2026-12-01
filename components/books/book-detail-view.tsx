@@ -6,7 +6,7 @@ import { describeApiError, publicApiMessage, publicRetryAt } from "@/lib/api-err
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { motion } from "framer-motion";
 import {
   Barcode,
@@ -45,6 +45,7 @@ import { AuthorAvatar } from "@/components/authors/author-avatar";
 import { onLiveChange } from "@/lib/live-sync";
 import { publishedNumber } from "@/lib/book-presentation";
 import { BookDescription } from "@/components/books/book-description";
+import { publicBook } from '@/lib/public-catalog-records';
 
 export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
   const params = useParams();
@@ -58,7 +59,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
   const [loading, setLoading] = useState(!initialBook);
   const bookLoaded = useRef(Boolean(initialBook));
   const [error, setError] = useState<unknown>(null);
-  const [purchaseChecked, setPurchaseChecked] = useState(false);
+  const [purchaseChecked, setPurchaseChecked] = useState(Boolean(initialBook));
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [copiedIsbn, setCopiedIsbn] = useState(false);
@@ -89,7 +90,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
       if (signal?.aborted) return;
       const bookData = response.data?.data ?? response.data;
       if (!bookData || typeof bookData.title !== 'string') throw new Error('The book detail response was incomplete.');
-      setBook(bookData as Book);
+      setBook(publicBook(bookData as Book));
       setPurchaseChecked(true);
       bookLoaded.current = true;
     } catch (error) {
@@ -100,15 +101,15 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
   }, [bookPath]);
 
   useEffect(() => {
-    let controller: AbortController;
+    let controller: AbortController | undefined;
     const reload = () => {
       controller?.abort();
       controller = new AbortController();
       void fetchBookData(controller.signal);
     };
-    reload();
+    if (!bookLoaded.current) reload();
     const stop = onLiveChange(["books", "author-data"], reload, 60_000);
-    return () => { stop(); controller.abort(); };
+    return () => { stop(); controller?.abort(); };
   }, [fetchBookData]);
 
   const bookId = book?._id || book?.id;
@@ -193,6 +194,8 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
   };
   const category = (book.category && typeof book.category === "object") ? book.category : null;
   const price = publishedNumber(book.price);
+  const pageCount = publishedNumber(book.pages);
+  const priceLabel = price === null ? 'Price unavailable' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(price);
 
   const availableStock = Math.max(0, (publishedNumber(book.stock) ?? 0) - (publishedNumber(book.reservedStock) ?? 0));
   const isOutOfStock = availableStock <= 0;
@@ -289,9 +292,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
           {/* --- LEFT COLUMN: Book Cover Gallery & Preview (4 Cols) --- */}
           <div className="lg:col-span-4 space-y-4">
             <div className="sticky top-24">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
+              <div
                 className="relative aspect-[2/3] w-full max-w-[220px] sm:max-w-[300px] lg:max-w-[360px] mx-auto rounded-2xl overflow-hidden bg-white border-2 border-[#E2E6DF] shadow-lg group hover:shadow-xl transition-all"
               >
                 {/* Subtle Book Spine Effect */}
@@ -312,7 +313,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                     ⭐ Bestseller
                   </Badge>
                 )}
-              </motion.div>
+              </div>
 
               {/* Gallery Thumbnails */}
               {book.galleryImages && book.galleryImages.length > 1 && (
@@ -399,7 +400,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                   <FileText className="h-4 w-4 text-[#0F3D3E] shrink-0" />
                   <div>
                     <span className="text-[#5C6E6E] block text-[10px]">Pages</span>
-                    <span className="font-bold text-[#0F3D3E]">{book.pages ? `${book.pages}` : "250"}</span>
+                    <span className="font-bold text-[#0F3D3E]">{pageCount || "Not provided"}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F8F9F7]">
@@ -422,6 +423,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                   {book.isbn && book.isbn !== "N/A" && (
                     <button
                       type="button"
+                      aria-label={copiedIsbn ? 'ISBN copied' : 'Copy ISBN'}
                       onClick={() => handleCopyIsbn(book.isbn || "")}
                       className="p-1.5 rounded-lg hover:bg-[#E2E6DF]/60 text-[#5C6E6E] hover:text-[#0F3D3E] transition-colors"
                       title="Copy ISBN"
@@ -468,7 +470,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                 <span className="text-xs text-[#5C6E6E] font-bold uppercase tracking-wider block">Price</span>
                 <div className="flex items-baseline gap-2.5 flex-wrap">
                   <span className="text-3xl font-serif font-bold text-[#0F3D3E]">
-                    {price === null ? "Price unavailable" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(price)}
+                    {priceLabel}
                   </span>
                 </div>
               </div>
@@ -483,6 +485,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label="Decrease quantity"
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     disabled={quantity <= 1}
                     className="h-10 w-10 text-[#0F3D3E] rounded-l-xl"
@@ -496,6 +499,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label="Increase quantity"
                     onClick={() => setQuantity(Math.min(quantity + 1, availableStock))}
                     disabled={quantity >= availableStock}
                     className="h-10 w-10 text-[#0F3D3E] rounded-r-xl"
@@ -625,7 +629,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
                   </div>
                   <div>
                     <dt className="text-xs text-[#5C6E6E] uppercase tracking-wider font-bold">Pages</dt>
-                    <dd className="font-semibold text-[#0F3D3E] mt-0.5">{book.pages ? `${book.pages}` : "250"}</dd>
+                    <dd className="font-semibold text-[#0F3D3E] mt-0.5">{pageCount || "Not provided"}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-[#5C6E6E] uppercase tracking-wider font-bold">Language</dt>
@@ -651,7 +655,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E2E6DF] p-3 px-4 shadow-lg flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="font-serif font-bold text-xs text-[#0F3D3E] truncate">{book.title}</p>
-          <p className="font-serif font-bold text-sm text-[#0F3D3E]">₹{book.price}</p>
+          <p className="font-serif font-bold text-sm text-[#0F3D3E]">{priceLabel}</p>
         </div>
         <Button
           onClick={handleAddToCart}

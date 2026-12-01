@@ -75,6 +75,14 @@ api.interceptors.request.use(
     if ((config.baseURL || API_URL).replace(/\/$/, '') !== API_URL.replace(/\/$/, '')) throw new Error('The request base URL cannot override the configured backend API.');
     if (!isTrustedApiTarget(config.url || '', API_URL)) throw new Error('The request target is outside the configured backend API.');
     config.startedAt = Date.now();
+    if (config.publicRead) {
+      config.headers.delete('Authorization');
+      config.withCredentials = false;
+    }
+    if (typeof window !== 'undefined' && (!config.publicRead || /^\/auth\//.test(config.url || ''))) {
+      config.adapter = 'fetch';
+      config.fetchOptions = { ...config.fetchOptions, redirect: 'error', cache: 'no-store' };
+    }
     if (typeof window !== 'undefined' && !config.publicRead) {
       const state = useAuthStore.getState();
       if (state.token && !config.headers.Authorization) {
@@ -209,7 +217,9 @@ api.interceptors.response.use(
       refreshingSessionToken = refreshToken;
 
       try {
-        const { data } = await axios.post(`${API_URL}/auth/refresh`, { refreshToken }, { timeout: 15_000 });
+        const { data } = await axios.post(`${API_URL}/auth/refresh`, { refreshToken }, {
+          timeout: 15_000, adapter: 'fetch', fetchOptions: { redirect: 'error', cache: 'no-store' },
+        });
         const newAccessToken = data?.data?.token || data?.token;
         const newRefreshToken = data?.data?.refreshToken || data?.refreshToken || refreshToken;
         const expiresAt = data?.data?.refreshTokenExpiresAt || data?.refreshTokenExpiresAt;
@@ -219,6 +229,7 @@ api.interceptors.response.use(
         }
 
         if (!isRejectedEnvelope(data) && typeof newAccessToken === 'string' && newAccessToken && user) {
+          if (contextRequest && contextRequest.session.token === currentSession.token) contextRequest.session.token = newAccessToken;
           login(user, newAccessToken, newRefreshToken, expiresAt);
           originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
           processQueue(null, newAccessToken);
@@ -270,19 +281,20 @@ api.interceptors.response.use(
  * Call this immediately after Google or Password login.
  */
 let contextRequest: {
-  token: string;
+  session: { token: string };
   promise: Promise<UserContextData | null>;
 } | null = null;
 
 export async function bootstrapUserContext(overrideToken?: string): Promise<UserContextData | null> {
   const requestToken = overrideToken || useAuthStore.getState().token;
   if (!requestToken) return null;
-  if (contextRequest?.token === requestToken) return contextRequest.promise;
+  if (contextRequest?.session.token === requestToken) return contextRequest.promise;
+  const requestSession = { token: requestToken };
 
   const { setContextStatus } = useAuthStore.getState();
   setContextStatus('loading');
 
-  const request = (async () => {
+  const request: Promise<UserContextData | null> = (async () => {
     try {
       const headers: Record<string, string> = {};
       if (overrideToken) {
@@ -290,12 +302,13 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
       }
 
       // no-store: role/capabilities change on admin approval and must never come from the GET cache.
-      const { data } = await api.get('/users/me/context', { headers, cache: 'no-store' });
+      const { data, config } = await api.get('/users/me/context', { headers, cache: 'no-store' });
       const contextData: UserContextData = data?.data || data;
       const contextRecord = record(contextData), backendUser = record(contextRecord.user), capabilities = record(contextRecord.capabilities);
       if (!['reader', 'author', 'admin', 'visitor'].includes(String(backendUser.role)) || typeof backendUser.isActive !== 'boolean' || typeof (backendUser._id || backendUser.id) !== 'string' || !['canPublish', 'canAccessAuthorDashboard', 'canAdminister'].every((key) => typeof capabilities[key] === 'boolean')) throw new Error('The backend returned an invalid session context.');
 
-      if (useAuthStore.getState().token !== requestToken) return null;
+      const token = useAuthStore.getState().token;
+      if (!token || config.headers.get('Authorization') !== `Bearer ${token}`) return null;
 
       if (contextData && contextData.capabilities) {
         useAuthStore.getState().setUserContext(contextData);
@@ -306,7 +319,7 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
       return null;
     } catch (error) {
       const current = useAuthStore.getState();
-      if (current.token === requestToken) {
+      if (current.token === requestSession.token) {
         const failure = describeApiError(error);
         const code = failure.response?.data.error;
         if (failure.response?.status === 403 && (code === 'USER_INACTIVE' || code === 'ACCOUNT_DISABLED')) {
@@ -320,7 +333,7 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
     }
   })();
 
-  contextRequest = { token: requestToken, promise: request };
+  contextRequest = { session: requestSession, promise: request };
   try {
     return await request;
   } finally {

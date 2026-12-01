@@ -178,10 +178,7 @@ export default function PaymentsPage() {
     try {
       // Filtering happens client-side: the backend status values (PAYMENT_VERIFIED, QR_GENERATED...)
       // don't match the old filter values (VERIFIED, INTENT_CREATED...), so server filtering returned nothing.
-      const [res, ordersRes] = await Promise.all([
-        api.get(`/users/${userId}/payments`, { params: { page: 1, limit: 100 }, signal, cache: "no-store" }),
-        api.get(`/users/${userId}/orders`, { params: { limit: 100 }, signal }).catch(() => null),
-      ]);
+      const res = await api.get(`/users/${userId}/payments`, { params: { page: 1, limit: 100 }, signal, cache: "no-store" });
       if (signal.aborted) return;
       const list = extractList<PaymentRecord>(res.data, "payments").sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
@@ -189,6 +186,9 @@ export default function PaymentsPage() {
       setPayments(list);
 
       // Payment.order is an id; show the human order number instead.
+      const unresolved = list.some((payment) => getPaymentOrderId(payment) && !payment.orderNumber && !populated(payment.order)?.orderNumber);
+      const ordersRes = unresolved ? await api.get(`/users/${userId}/orders`, { params: { limit: 100 }, signal }).catch(() => null) : null;
+      if (signal.aborted) return;
       const numbers: Record<string, string> = {};
       extractList<OrderRecord>(ordersRes?.data, "orders").forEach((o) => {
         if (o._id && o.orderNumber) numbers[String(o._id)] = o.orderNumber;

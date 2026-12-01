@@ -1,7 +1,7 @@
 "use client";
 
 import { scheduleRequest } from "@/lib/schedule-request";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { CheckCircle2, ArrowRight, Copy, Package } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSearchParams } from "next/navigation";
@@ -36,12 +36,14 @@ function SuccessContent() {
     try {
       if (!/^[a-f0-9]{24}$/i.test(recordId)) throw new Error('An order ID is required.');
       if (!userId) throw new Error('Sign in to view your order.');
-      const [orders, payments] = await Promise.all([
-        api.get(`/users/${userId}/orders`, { params: { limit: 100 }, cache: 'no-store' }),
-        api.get(`/users/${userId}/payments`, { params: { limit: 100 }, cache: 'no-store' }),
-      ]);
+      const orders = await api.get(`/users/${userId}/orders`, { params: { limit: 100 }, cache: 'no-store' });
       const receipt = extractList<OrderReceipt>(orders.data, 'orders').find((candidate: OrderReceipt) => candidate._id === recordId);
       if (!receipt?._id || !receipt.orderNumber) throw new Error('Order details are unavailable.');
+      if (receipt.isPaid) {
+        setOrder(receipt);
+        return;
+      }
+      const payments = await api.get(`/users/${userId}/payments`, { params: { order: recordId, limit: 100 }, cache: 'no-store' });
       const payment = extractList(payments.data, 'payments').find((candidate) => getPaymentOrderId(candidate) === recordId);
       setOrder({ ...receipt, payment: payment || receipt.payment });
     } catch { setError(true); setOrder(null); }

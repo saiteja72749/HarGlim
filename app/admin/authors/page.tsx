@@ -36,7 +36,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 
 type AuthorSummary = {
   _id: string;

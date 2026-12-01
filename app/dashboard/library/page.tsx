@@ -5,7 +5,7 @@ import { describeApiError } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback } from "react";
 import Image from '@/components/ui/backend-image';
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { motion } from "framer-motion";
 import { BookOpen, Search, Filter, Compass } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";

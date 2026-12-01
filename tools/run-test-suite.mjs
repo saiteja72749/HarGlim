@@ -1,12 +1,28 @@
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputDir = resolve(root, 'test-suite-results');
 mkdirSync(outputDir, { recursive: true });
-if (existsSync(resolve(root, '.env.test.local'))) process.loadEnvFile(resolve(root, '.env.test.local'));
+const fixtureApi = 'http://127.0.0.1:3766/api';
+const fixtureSite = 'http://127.0.0.1:3770';
+const localEnv = { NEXT_PUBLIC_API_URL: fixtureApi, PLAYWRIGHT_BASE_URL: fixtureSite, HARGLIM_BROWSER_MODE: 'fixture', NEXT_TELEMETRY_DISABLED: '1' };
+const fixture = spawn(process.execPath, [resolve(root, 'tools/request-audit-backend.mjs')], {
+  cwd: root, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'],
+});
+fixture.unref();
+process.once('exit', () => fixture.kill());
+process.once('SIGINT', () => process.exit(130));
+process.once('SIGTERM', () => process.exit(143));
+let fixtureReady = false;
+for (let attempt = 0; attempt < 50 && !fixtureReady && fixture.exitCode === null; attempt++) {
+  fixtureReady = await fetch('http://127.0.0.1:3766/fixture-ready', { signal: AbortSignal.timeout(500) })
+    .then(async (response) => response.ok && (await response.json()).fixture === true).catch(() => false);
+  if (!fixtureReady) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+if (!fixtureReady || fixture.exitCode !== null) throw new Error('The isolated fixture backend could not start on port 3766.');
 const secrets = ['E2E_READER_PASSWORD', 'E2E_AUTHOR_PASSWORD', 'E2E_ADMIN_PASSWORD'].flatMap((key) => {
   const value = process.env[key];
   return value ? [value, JSON.stringify(value).slice(1, -1)] : [];
@@ -35,52 +51,36 @@ function redactArtifacts(directory) {
 }
 
 const steps = [
-  { name: 'unit', cli: 'vitest/vitest.mjs', args: ['run', '--pool=threads', '--maxWorkers=1'] },
+  { name: 'unit', cli: 'vitest/vitest.mjs', args: ['run', '--pool=threads', '--maxWorkers=2', '--coverage'] },
   { name: 'lint', cli: 'eslint/bin/eslint.js', args: ['.', '--format', 'json'] },
-  { name: 'build', cli: 'next/dist/bin/next', args: ['build'] },
+  { name: 'build', cli: 'next/dist/bin/next', args: ['build'], env: localEnv },
+  { name: 'typecheck', cli: 'typescript/bin/tsc', args: ['--noEmit', '--incremental', 'false'] },
   {
-    name: 'e2e', cli: '@playwright/test/cli.js',
-    args: ['test', '--reporter=list,html,json'],
-    env: { PLAYWRIGHT_SERVER_MODE: 'production', PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(outputDir, 'browser.json') },
+    name: 'e2e', executable: 'tools/run-fixture-browser.mjs', args: [],
+    env: { ...localEnv, PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(outputDir, 'browser.json') },
   },
 ];
-const retryFailed = process.argv.includes('--retry-failed');
-const rerun = new Set((process.argv.find((arg) => arg.startsWith('--rerun='))?.slice('--rerun='.length) ?? '').split(',').filter(Boolean));
-const previous = retryFailed ? JSON.parse(readFileSync(resolve(outputDir, 'summary.json'), 'utf8')) : [];
 const results = [];
 
 function saveResults() {
-  const latest = steps.map(({ name }) =>
-    results.find((result) => result.name === name) ?? previous.find((result) => result.name === name)
-  ).filter(Boolean);
-  writeFileSync(resolve(outputDir, 'summary.json'), JSON.stringify(latest, null, 2) + '\n');
+  writeFileSync(resolve(outputDir, 'summary.json'), JSON.stringify(results, null, 2) + '\n');
 }
 
 saveResults();
 
 for (const step of steps) {
-  const passed = previous.find((result) => result.name === step.name && result.status === 'passed');
-  if (passed && !rerun.has(step.name)) {
-    console.log(`Keeping previous successful ${step.name} result (--retry-failed).`);
-    results.push(passed);
-    saveResults();
-    continue;
-  }
   if (step.name === 'e2e' && results.find((result) => result.name === 'build')?.status !== 'passed') {
     results.push({ name: step.name, status: 'skipped', reason: 'Production build failed.' });
     writeFileSync(resolve(outputDir, `${step.name}.log`), 'Skipped: production build failed.\n');
     continue;
   }
   console.log(`\nRunning ${step.name} checks...`);
-  if (step.name === 'e2e') {
-    rmSync(resolve(outputDir, 'browser.json'), { force: true });
-    rmSync(resolve(outputDir, 'public-request-budget.json'), { force: true });
-  }
   const startedAt = new Date().toISOString();
   const started = Date.now();
   const log = createWriteStream(resolve(outputDir, `${step.name}.log`));
   const exitCode = await new Promise((done) => {
-    const child = spawn(process.execPath, [resolve(root, 'node_modules', step.cli), ...step.args], {
+    const executable = step.executable ? resolve(root, step.executable) : resolve(root, 'node_modules', step.cli);
+    const child = spawn(process.execPath, [executable, ...step.args], {
       cwd: root,
       env: { ...process.env, ...step.env },
       windowsHide: true,
@@ -109,7 +109,7 @@ for (const step of steps) {
     });
   });
   if (step.name === 'e2e') {
-    for (const directory of ['test-results', 'playwright-report', 'test-suite-results']) redactArtifacts(resolve(root, directory));
+    redactArtifacts(resolve(outputDir, 'fixture-browser'));
   }
   const result = { name: step.name, status: exitCode === 0 ? 'passed' : 'failed', exitCode, startedAt, durationMs: Date.now() - started };
   if (step.name === 'e2e') {
@@ -137,5 +137,5 @@ for (const step of steps) {
 
 saveResults();
 console.table(results.map(({ name, status, durationMs }) => ({ check: name, status, seconds: durationMs === undefined ? '' : Math.round(durationMs / 1000) })));
-console.log('Logs and summary: test-suite-results/; browser report: playwright-report/');
+console.log('Logs, browser report and summary: test-suite-results/');
 process.exitCode = results.every((result) => result.status === 'passed') ? 0 : 1;

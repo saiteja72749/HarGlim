@@ -4,7 +4,7 @@ import type { UserContextData } from "@/types";
 import { describeApiError } from "@/lib/api-error";
 
 import { useState, Suspense } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, Mail, Lock, BookOpen, ArrowLeft, Sparkles } from "lucide-react";
@@ -70,7 +70,7 @@ function LoginFormContent() {
     setAuthStatus("authenticating");
 
     try {
-      const { data } = await api.post("/auth/login", { email, password });
+      const { data } = await api.post("/auth/login", { email, password }, { publicRead: true });
       const authData = data.data || data;
       const { user, token, refreshToken, refreshTokenExpiresAt } = authData;
 

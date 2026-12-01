@@ -49,12 +49,24 @@ const nextConfig = {
     ]
   },
   async headers() {
+    const catalogFilters = ['q', 'category', 'tag', 'format', 'price', 'minPrice', 'maxPrice', 'sort', 'page'];
     return [
+      ...catalogFilters.map((key) => ({
+        source: '/books',
+        has: [{ type: 'query', key }],
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, follow' }],
+      })),
       {
         source: '/:privateRoute(admin|author|dashboard|checkout|cart|login|register|forgot-password|reset-password|track-order)/:path*',
         headers: [
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+          { key: 'Cache-Control', value: 'private, no-store, max-age=0, must-revalidate' },
+          { key: 'Netlify-CDN-Cache-Control', value: 'no-store' },
         ],
+      },
+      {
+        source: '/api/content/revalidate',
+        headers: [{ key: 'Cache-Control', value: 'no-store' }],
       },
       {
         source: '/:path*',

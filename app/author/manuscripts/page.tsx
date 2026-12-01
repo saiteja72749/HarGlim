@@ -6,7 +6,7 @@ import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError, record, writeOutcomeUncertain } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/navigation-link";
 import api from "@/lib/api";
 import { motion } from "framer-motion";
 import {

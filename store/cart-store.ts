@@ -3,6 +3,7 @@ import { persist, createJSONStorage, type StateStorage } from 'zustand/middlewar
 
 import type { Book, CartItem } from '@/types';
 import { getCartUnitPrice } from '@/lib/book-presentation';
+import { publicBook } from '@/lib/public-catalog-records';
 export type { Book, CartItem } from '@/types';
 
 interface CartState {
@@ -36,7 +37,7 @@ export const createCartStore = (getStorage: () => StateStorage = () => window.lo
               )
             };
           }
-          return { items: [...state.items, { book, quantity }] };
+          return { items: [...state.items, { book: publicBook(book), quantity }] };
         });
       },
       
@@ -82,6 +83,11 @@ export const createCartStore = (getStorage: () => StateStorage = () => window.lo
     {
       name: 'cart-storage',
       storage: createJSONStorage(getStorage),
+      merge: (persisted, current) => {
+        const saved = (persisted as Partial<CartState> | undefined)?.items;
+        return Array.isArray(saved) ? { ...current, items: saved.filter((item) => item?.book?._id && Number.isSafeInteger(item.quantity) && item.quantity > 0)
+          .map(({ book, quantity }) => ({ book: publicBook(book), quantity })) } : current;
+      },
     }
   )
 );
