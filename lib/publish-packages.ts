@@ -1,6 +1,7 @@
 import { record } from "@/lib/api-error";
 import { getPublic, invalidateApiCache } from "@/lib/api";
 import { notifyLiveChange, onLiveChange } from "@/lib/live-sync";
+import { parseCollectionPage } from "@/lib/catalog-data";
 
 /**
  * Publishing packages: one source of truth, the backend PublishPackage records.
@@ -63,7 +64,16 @@ export const sortPackages = <T extends PackageCard>(list: T[]) => [...list].sort
 /** Active packages in display order. Throws when the request fails, so pages can show a retry. */
 export async function fetchPublicPackages(): Promise<PackageCard[]> {
   const { data } = await getPublic("/publish-packages");
-  return sortPackages(normalizePackages(data?.data ?? data));
+  const first = parseCollectionPage<unknown>(data, "packages");
+  const rows = [...first.items];
+  for (let page = 2; page <= (first.pages ?? 1); page++) {
+    const response = await getPublic("/publish-packages", { params: { page } });
+    const result = parseCollectionPage<unknown>(response.data, "packages");
+    if (result.pages !== first.pages || result.total !== first.total) throw new Error("Publishing packages changed during loading. Try again.");
+    rows.push(...result.items);
+  }
+  if (first.total !== null && rows.length !== first.total) throw new Error("Publishing packages could not be loaded completely.");
+  return sortPackages(normalizePackages(rows));
 }
 
 /** Reload packages when an admin saves them in another tab, or when this tab regains focus. */

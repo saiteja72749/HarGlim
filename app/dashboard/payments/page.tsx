@@ -1,6 +1,6 @@
 "use client";
 
-import type { PaymentRecord, InvoiceRecord, OrderRecord } from "@/types/commerce-api";
+import type { PaymentRecord, InvoiceRecord } from "@/types/commerce-api";
 import { scheduleRequest } from "@/lib/schedule-request";
 import { onLiveChange } from "@/lib/live-sync";
 import { describeApiError } from "@/lib/api-error";
@@ -43,6 +43,7 @@ import { useAuthStore } from "@/store/auth-store";
 import api from "@/lib/api";
 import toast from "react-hot-toast";
 import { extractList } from "@/lib/tracking";
+import { parseCollectionPage } from "@/lib/catalog-data";
 import { PAYMENT_STATE_META, getPaymentOrderId, populated, relatedId, mapPaymentStatus, type PaymentState } from "@/lib/order-status";
 
 const FILTERS: { value: "ALL" | PaymentState; label: string }[] = [
@@ -164,7 +165,8 @@ export default function PaymentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | PaymentState>("ALL");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [orderNumbers, setOrderNumbers] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
 
   const fetchPayments = useCallback(async () => {
     if (!userId) return;
@@ -178,22 +180,13 @@ export default function PaymentsPage() {
     try {
       // Filtering happens client-side: the backend status values (PAYMENT_VERIFIED, QR_GENERATED...)
       // don't match the old filter values (VERIFIED, INTENT_CREATED...), so server filtering returned nothing.
-      const res = await api.get(`/users/${userId}/payments`, { params: { page: 1, limit: 100 }, signal, cache: "no-store" });
+      const res = await api.get(`/users/${encodeURIComponent(userId)}/payments`, { params: { page, limit: 20 }, signal, cache: "no-store" });
       if (signal.aborted) return;
-      const list = extractList<PaymentRecord>(res.data, "payments").sort(
-        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-      setPayments(list);
-
-      // Payment.order is an id; show the human order number instead.
-      const unresolved = list.some((payment) => getPaymentOrderId(payment) && !payment.orderNumber && !populated(payment.order)?.orderNumber);
-      const ordersRes = unresolved ? await api.get(`/users/${userId}/orders`, { params: { limit: 100 }, signal }).catch(() => null) : null;
-      if (signal.aborted) return;
-      const numbers: Record<string, string> = {};
-      extractList<OrderRecord>(ordersRes?.data, "orders").forEach((o) => {
-        if (o._id && o.orderNumber) numbers[String(o._id)] = o.orderNumber;
-      });
-      setOrderNumbers(numbers);
+      const result = parseCollectionPage<PaymentRecord>(res.data, "payments");
+      const availablePages = result.pages ?? 1;
+      setPages(availablePages);
+      setPayments(result.items);
+      if (page > availablePages) setPage(availablePages);
     } catch (caughtError) {
       if (signal.aborted) return;
       const err = describeApiError(caughtError);
@@ -204,7 +197,7 @@ export default function PaymentsPage() {
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [userId]);
+  }, [userId, page]);
 
   useEffect(() => {
     const cancel = scheduleRequest(fetchPayments);
@@ -224,9 +217,8 @@ export default function PaymentsPage() {
     const utr = (payment.utr || payment.transactionReference || "").toLowerCase();
     const query = searchQuery.toLowerCase().trim();
 
-    const mappedNumber = (orderNumbers[getPaymentOrderId(payment)] || "").toLowerCase();
     const matchesQuery =
-      !query || payId.includes(query) || orderRef.includes(query) || mappedNumber.includes(query) || utr.includes(query);
+      !query || payId.includes(query) || orderRef.includes(query) || utr.includes(query);
     const matchesStatus = statusFilter === "ALL" || mapPaymentStatus(payment.status) === statusFilter;
     return matchesQuery && matchesStatus;
   });
@@ -310,7 +302,7 @@ export default function PaymentsPage() {
                 </div>
                 <div>
                   <p className="text-2xl font-bold">₹{totalSpent.toLocaleString()}</p>
-                  <p className="text-sm text-muted-foreground">Total Paid</p>
+                  <p className="text-sm text-muted-foreground">Paid on this page</p>
                 </div>
               </div>
             </CardContent>
@@ -326,7 +318,7 @@ export default function PaymentsPage() {
                 </div>
                 <div>
                   <p className="text-2xl font-bold">₹{pendingAmount.toLocaleString()}</p>
-                  <p className="text-sm text-muted-foreground">Pending Verification</p>
+                  <p className="text-sm text-muted-foreground">Pending verification on this page</p>
                 </div>
               </div>
             </CardContent>
@@ -417,7 +409,6 @@ export default function PaymentsPage() {
                     const orderNo =
                       populated(payment.order)?.orderNumber ||
                       payment.orderNumber ||
-                      orderNumbers[getPaymentOrderId(payment)] ||
                       (purpose && payment.purpose !== "ORDER_PURCHASE" ? purpose : "—");
                     const dateStr = payment.createdAt
                       ? new Date(payment.createdAt).toLocaleDateString("en-IN", {
@@ -484,12 +475,17 @@ export default function PaymentsPage() {
               <CreditCard className="h-12 w-12 text-muted-foreground mb-4" />
               <h3 className="font-semibold text-lg">No payment transactions found</h3>
               <p className="text-muted-foreground text-center text-sm mt-1">
-                Your payment records will appear here after placing an order.
+                {searchQuery.trim() || statusFilter !== "ALL" ? "No payments on this page match your filters." : "Your payment records will appear here after placing an order."}
               </p>
             </div>
           )}
         </CardContent>
       </Card>
+      {pages > 1 && <nav aria-label="Payment pages" className="flex flex-wrap items-center justify-center gap-3">
+        <Button variant="outline" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+        <span className="text-sm">Page {page} of {pages}</span>
+        <Button variant="outline" disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+      </nav>}
     </div>
   );
 }

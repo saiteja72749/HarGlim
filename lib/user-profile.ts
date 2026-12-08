@@ -1,17 +1,18 @@
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/auth-store';
 import { decodeOwnProfile, profileUpdatePayload, type OwnProfileUpdate } from '@/lib/user-profile-data';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 
 function verifiedSession() {
   const session = useAuthStore.getState();
   const id = session.user?._id || session.user?.id;
-  if (!id || !session.token || !session.contextVerified) throw new Error('Sign in and verify your session before updating your profile.');
-  return { id, token: session.token };
+  if (!id || !session.contextVerified || (!COOKIE_AUTH && !session.token)) throw new Error('Sign in and verify your session before updating your profile.');
+  return { id, version: session.sessionVersion };
 }
 
-function assertSession(expected: { id: string; token: string }) {
+function assertSession(expected: { id: string; version: number }) {
   const current = verifiedSession();
-  if (current.id !== expected.id || current.token !== expected.token) throw new Error('Your session changed. Please retry.');
+  if (current.id !== expected.id || current.version !== expected.version) throw new Error('Your session changed. Please retry.');
 }
 
 export async function fetchOwnProfile() {

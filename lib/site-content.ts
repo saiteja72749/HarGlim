@@ -195,3 +195,12 @@ export function publicSiteContent(input: unknown): SiteContent {
   const { adminProfileImage: _profile, ...content } = { ...defaultSiteContent, ...fromBackendContent(input) };
   return content;
 }
+
+export async function readPublishedSiteContent(view?: 'terms' | 'fresh'): Promise<Record<string, unknown>> {
+  const path = view === 'terms' ? '/api/content?section=terms' : view === 'fresh' ? '/api/content?fresh=1' : '/api/content';
+  const response = await fetch(path, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error('Website information could not be loaded.');
+  const payload = record(await response.json());
+  if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) throw new Error('The backend returned invalid site content.');
+  return record(payload.data);
+}

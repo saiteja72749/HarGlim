@@ -47,6 +47,9 @@ export type ManualRoyaltyStatement = {
   totalRoyalty: number;
   createdAt: string;
   replacementFor?: string;
+  voidReason?: string;
+  voidedAt?: string;
+  voidedBy?: string;
   currency: string;
 };
 
@@ -157,6 +160,9 @@ export function normalizeStatement(input: unknown): ManualRoyaltyStatement {
     status: raw.status.toUpperCase(),
     createdAt: String(raw.createdAt || ""),
     replacementFor: typeof replacementFor === "string" ? replacementFor : undefined,
+    voidReason: typeof raw.voidReason === "string" ? raw.voidReason : undefined,
+    voidedAt: typeof raw.voidedAt === "string" ? raw.voidedAt : undefined,
+    voidedBy: typeof record(raw.voidedBy).name === "string" ? String(record(raw.voidedBy).name) : undefined,
     currency: typeof raw.currency === "string" ? raw.currency : "INR",
   };
 }

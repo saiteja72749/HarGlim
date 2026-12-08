@@ -488,10 +488,15 @@ function ManualRoyaltiesPage() {
                       </p>
                       {s.replacementFor && <p className="text-xs break-all">Replaces {s.replacementFor}</p>}
                       {s.note && <p className="text-xs text-[#5C6E6E] mt-1 italic">{s.note}</p>}
+                      {s.status === "VOID" && (s.voidReason || s.voidedAt || s.voidedBy) && (
+                        <p className="text-xs text-[#5C6E6E] mt-1">
+                          {[s.voidedAt && `Voided ${formatDate(s.voidedAt)}`, s.voidedBy, s.voidReason].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className={s.status === "VOID" ? "text-rose-700 border-rose-200" : "text-emerald-700 border-emerald-200"}>
-                        {s.status.toLowerCase()}
+                        {s.status === "VOID" ? "Voided" : "Recorded"}
                       </Badge>
                       {s.status === "VOID" ? (
                         <Button variant="outline" size="sm" disabled={saving || Boolean(voidingId) || uncertain || Boolean(attempt)} onClick={() => replaceStatement(s)}>Replace void statement</Button>

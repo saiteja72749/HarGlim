@@ -1,5 +1,6 @@
-import api, { getPublic, invalidateApiCache } from "@/lib/api";
+import api, { getPublic } from "@/lib/api";
 import { describeApiError, record } from "@/lib/api-error";
+import { readPublishedSiteContent } from "@/lib/site-content";
 import type { components } from "@/types/openapi.generated";
 
 export function parseTermsConfig(input: unknown) {
@@ -37,7 +38,7 @@ const body = (value: unknown) => record(value).data ?? value;
 
 class TermsVersionChangedError extends Error {}
 
-export async function loadTerms(refreshContent = false) {
+export async function loadTerms() {
   const authorStatus = await api.get("/authors/me/publishing-terms", { cache: "no-store" });
   const status = parseTermsStatus(body(authorStatus.data));
   if (!status.required) return { ...status, sections: [] };
@@ -48,8 +49,7 @@ export async function loadTerms(refreshContent = false) {
   if (config.version !== status.version || config.effectiveAt !== status.effectiveAt || config.enforced !== status.enforced) {
     throw new TermsVersionChangedError("Publishing terms changed during the request. Refresh and try again.");
   }
-  if (refreshContent) invalidateApiCache("/content");
-  const sections = parseTermsSections(Array.isArray(record(current).sections) ? current : body((await getPublic("/content")).data));
+  const sections = parseTermsSections(Array.isArray(record(current).sections) ? current : await readPublishedSiteContent('terms'));
   return { ...status, sections };
 }
 

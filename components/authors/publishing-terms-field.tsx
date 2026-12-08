@@ -16,7 +16,7 @@ export function usePublishingTerms() {
     setAgreedVersion(undefined);
     setMessage("");
     try {
-      const current = await loadTerms(true);
+      const current = await loadTerms();
       await resource.mutate(current, { revalidate: false });
     } catch {
       await resource.mutate(undefined, { revalidate: false });

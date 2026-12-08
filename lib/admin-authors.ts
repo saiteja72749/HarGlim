@@ -1,22 +1,28 @@
-import toast from "react-hot-toast";
 import api from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/email";
-import { accountId, adminResponse, adminUserRecord, verifyAdminAccount } from "@/lib/admin-account-api";
+import { accountActive, accountId, accountRole, adminUserRecord, verifyAdminAccount } from "@/lib/admin-account-api";
 
 /** Internal placeholder address for an author without an email; no invitation can reach it. */
 const isPlaceholderEmail = (email?: string) => /@harglim\.internal$/i.test(email || "");
 
-/**
- * Tells the admin whether the invitation email went out. POST /admin/users answers
- * { invited, emailSent }; emailSent=false means the account exists but the mail failed.
- */
-export function announceInvite(user: { email?: string; invited?: boolean; emailSent?: boolean } | null | undefined) {
-  if (!user?.invited || isPlaceholderEmail(user.email)) return;
-  if (user.emailSent === false) {
-    toast.error(`The invitation email to ${user.email} could not be sent. Use Resend Invite in Users & Accounts.`, { duration: 8000 });
-  } else if (user.emailSent === true) {
-    toast.success(`Invitation sent to ${user.email}. Use the set-password link in the email.`, { duration: 6000 });
-  }
+export const invitationLabels = {
+  queued: "Invitation queued",
+  accepted: "Accepted by email provider",
+  delivered: "Invitation delivered",
+  failed: "Invitation delivery failed",
+  unconfirmed: "Delivery not confirmed",
+  superseded: "Invitation replaced",
+  untracked: "Invitation status unavailable",
+};
+export type InvitationStatus = keyof typeof invitationLabels;
+export type AuthorInvitation = { id: string; status: InvitationStatus };
+
+export function readAuthorInvitation(saved: ReturnType<typeof adminUserRecord>): AuthorInvitation | null {
+  const id = accountId(saved);
+  if (!id || saved.invited !== true || isPlaceholderEmail(typeof saved.email === 'string' ? saved.email : undefined)) return null;
+  const status = saved.emailDeliveryStatus;
+  return { id, status: typeof status === 'string' && Object.hasOwn(invitationLabels, status)
+    ? status as InvitationStatus : saved.emailSent === true ? 'accepted' : saved.emailSent === false ? 'failed' : 'unconfirmed' };
 }
 
 /** POST /admin/users without a password: the backend emails the author a set-password link. */
@@ -26,23 +32,25 @@ export async function createAuthorUser(user: { name: string; email: string }) {
   const saved = adminUserRecord(res.data);
   const id = accountId(saved);
   if (!id) throw new Error("The backend did not return a confirmed author account ID. Check Users & Accounts before retrying.");
-  await verifyAdminAccount(id, { email: user.email, role: "author", isActive: true });
-  announceInvite({
-    email: user.email,
-    invited: saved.invited === true,
-    emailSent: typeof saved.emailSent === "boolean" ? saved.emailSent : undefined,
-  });
-  return res;
+  const reused = saved.reused === true;
+  const matches = accountRole(saved.role) === "author" && typeof saved.email === "string" &&
+    saved.email.toLowerCase() === user.email.toLowerCase();
+  if (reused && !matches) throw new Error("The returned author account did not match the supplied email.");
+  if (!reused && (!matches || accountActive(saved) !== true)) {
+    await verifyAdminAccount(id, { email: user.email, role: "author", isActive: true });
+  }
+  return { id, reused, invitation: readAuthorInvitation(saved) };
 }
 
 /** POST /admin/users/{id}/resend-invite. 409 once the author has already set a password. */
 export async function resendAuthorInvite(userId: string) {
   const { data } = await api.post(`/admin/users/${encodeURIComponent(userId)}/resend-invite`);
   const saved = adminUserRecord(data);
-  announceInvite({
-    email: typeof saved.email === "string" ? saved.email : undefined,
-    invited: saved.invited === true,
-    emailSent: typeof saved.emailSent === "boolean" ? saved.emailSent : undefined,
-  });
-  return adminResponse(data);
+  return readAuthorInvitation(saved);
+}
+
+export async function getAuthorInvitation(id: string, signal: AbortSignal) {
+  const { data } = await api.get(`/admin/users/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
+  const invitation = readAuthorInvitation(adminUserRecord(data));
+  return invitation?.id === id ? invitation : null;
 }

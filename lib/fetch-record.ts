@@ -14,9 +14,9 @@ export const notFoundMetadata: Metadata = { title: { absolute: 'Page Not Found |
  * Returns MISSING on a backend 404 so the layout can call notFound() before anything streams,
  * and null on network or server errors so the page still renders and loads the data itself.
  */
-export const fetchPublicEnvelope = cache(async (path: string): Promise<unknown> => {
+export const fetchPublicEnvelope = cache(async (path: string, fresh = false): Promise<unknown> => {
   const liveBook = /^\/books\/[^/]+$/.test(path);
-  const policy = liveBook ? { cache: 'no-store' as const } : { next: { revalidate: 300, tags: path === '/content' ? ['public-content'] : undefined } };
+  const policy = liveBook || fresh ? { cache: 'no-store' as const } : { next: { revalidate: 300, tags: path === '/content' ? ['public-content'] : undefined } };
   const res = await fetch(`${API_URL}${path}`, { ...policy, signal: AbortSignal.timeout(15_000), redirect: 'error' }).catch(() => null);
   if (res?.status === 404) return MISSING;
   if (!res?.ok) return null;
@@ -29,8 +29,8 @@ export const fetchPublicEnvelope = cache(async (path: string): Promise<unknown> 
   }
 });
 
-export async function fetchRecord<T = Record<string, unknown>>(path: string): Promise<T | null | typeof MISSING> {
-  const envelope = await fetchPublicEnvelope(path);
+export async function fetchRecord<T = Record<string, unknown>>(path: string, fresh = false): Promise<T | null | typeof MISSING> {
+  const envelope = await fetchPublicEnvelope(path, fresh);
   if (envelope === MISSING) return MISSING;
   const value = record(envelope).data ?? envelope;
   return value && typeof value === 'object' && !Array.isArray(value) ? value as T : null;

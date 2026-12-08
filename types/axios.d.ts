@@ -7,5 +7,6 @@ declare module 'axios' {
     publicRead?: boolean;
     _retry?: boolean;
     startedAt?: number;
+    cookieSession?: number;
   }
 }

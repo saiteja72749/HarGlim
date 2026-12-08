@@ -1,6 +1,7 @@
 "use client";
 
 import { scheduleRequest } from "@/lib/schedule-request";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { describeApiError } from "@/lib/api-error";
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -8,7 +9,8 @@ import { motion } from "framer-motion";
 import api from "@/lib/api";
 import { accountActive, accountId, accountRole, adminResponse, adminRows, adminUserRecord, verifyAdminAccount } from "@/lib/admin-account-api";
 import { notifyLiveChange } from "@/lib/live-sync";
-import { announceInvite, resendAuthorInvite } from "@/lib/admin-authors";
+import { readAuthorInvitation, resendAuthorInvite, type AuthorInvitation } from "@/lib/admin-authors";
+import { AuthorInvitationStatus } from "@/components/admin/author-invitation-status";
 import { ErrorState } from "@/components/ui/error-state";
 import {
   Users,
@@ -104,35 +106,62 @@ type AdminUser = {
 export default function AdminUsersPage() {
   const pendingAccounts = useRef(new Set<string>());
   const pendingCreate = useRef(false);
+  const userRequest = useRef<AbortController | null>(null);
+  const [resendingId, setResendingId] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<AuthorInvitation | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const search = useDebouncedValue(searchQuery.trim());
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
 
+  const handleResendInvite = async (id: string) => {
+    if (!id || resendingId || pendingAccounts.current.has(id)) return;
+    pendingAccounts.current.add(id);
+    setResendingId(id);
+    try {
+      setInvitation(await resendAuthorInvite(id));
+    } catch (error) {
+      const failure = describeApiError(error);
+      toast.error(failure.response?.data.message || "Could not confirm whether the invitation was sent.");
+    } finally {
+      pendingAccounts.current.delete(id);
+      setResendingId(null);
+    }
+  };
+
   const fetchUsers = useCallback(async () => {
+    userRequest.current?.abort();
+    const controller = new AbortController();
+    userRequest.current = controller;
     setLoading(true);
     setError(false);
     try {
       const params: Record<string, string | number> = { limit: 100 };
-      if (searchQuery.trim()) params.search = searchQuery.trim();
+      if (search) params.search = search;
       if (roleFilter !== "all") params.role = roleFilter.toLowerCase();
       if (statusFilter !== "all") {
         params.isActive = statusFilter === "Active" ? "true" : "false";
       }
 
-      const { data } = await api.get("/admin/users", { params, cache: "no-store" });
+      const { data } = await api.get("/admin/users", { params, cache: "no-store", signal: controller.signal });
+      if (controller.signal.aborted) return;
       setUsers(adminRows<AdminUser>(data, "users").filter(user => Boolean(accountId(user))));
     } catch (err) {
+      if (controller.signal.aborted) return;
       console.error("Failed to fetch admin users:", describeApiError(err));
       setError(true);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [roleFilter, searchQuery, statusFilter]);
+  }, [roleFilter, search, statusFilter]);
 
-  useEffect(() => scheduleRequest(fetchUsers), [fetchUsers]);
+  useEffect(() => {
+    const cancel = scheduleRequest(fetchUsers);
+    return () => { cancel(); userRequest.current?.abort(); };
+  }, [fetchUsers]);
 
   const filteredUsers = users.filter((user) => {
     const name = user.name || user.fullName || "";
@@ -186,13 +215,9 @@ export default function AdminUsersPage() {
       const created = adminUserRecord(data);
       const id = accountId(created);
       if (!id) throw new Error("The backend did not return a confirmed account ID. Refresh Users & Accounts before retrying.");
-      await verifyAdminAccount(id, payload);
-      announceInvite({
-        email: typeof created.email === "string" ? created.email : payload.email,
-        invited: created.invited === true,
-        emailSent: typeof created.emailSent === "boolean" ? created.emailSent : undefined,
-      });
-      toast.success(`User "${createForm.name}" created.`);
+      if (created.reused !== true) await verifyAdminAccount(id, payload);
+      setInvitation(readAuthorInvitation(created));
+      toast.success(created.reused === true ? "Existing author account reused." : "User account created.");
       setIsCreateModalOpen(false);
       setCreateForm({
         name: "",
@@ -399,6 +424,7 @@ export default function AdminUsersPage() {
         </Button>
       </div>
 
+      {invitation && <AuthorInvitationStatus key={invitation.id + invitation.status} invitation={invitation} />}
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-4">
         <Card>
@@ -603,14 +629,11 @@ export default function AdminUsersPage() {
                             </DropdownMenuItem>
                             {String(role).toLowerCase() === "author" && (
                               <DropdownMenuItem
-                                onClick={() =>
-                                  resendAuthorInvite(accountId(user)).catch((err: unknown) =>
-                                    toast.error(describeApiError(err).response?.data.message || "Could not resend the invitation.")
-                                  )
-                                }
+                                disabled={Boolean(resendingId)}
+                                onClick={() => void handleResendInvite(accountId(user))}
                               >
                                 <Send className="mr-2 h-4 w-4 text-primary" />
-                                Resend Invite
+                                {resendingId === accountId(user) ? "Sending invitation…" : "Resend Invite"}
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuItem onClick={() => window.location.href = `mailto:${user.email}`}>

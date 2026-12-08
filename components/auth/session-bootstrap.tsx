@@ -6,6 +6,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { record } from '@/lib/api-error';
 import { onLiveChange } from "@/lib/live-sync";
 import { useSWRConfig } from 'swr';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 
 /**
  * Re-fetches GET /users/me/context on load and when a signed-in user returns to the tab.
@@ -15,25 +16,28 @@ import { useSWRConfig } from 'swr';
  */
 export function SessionBootstrap() {
   const token = useAuthStore((state) => state.token);
-  const previousToken = useRef(token);
-  const { cache, mutate } = useSWRConfig();
+  const accountId = useAuthStore((state) => state.user?._id || state.user?.id);
+  const previousAccount = useRef(accountId);
+  const { mutate } = useSWRConfig();
 
   useEffect(() => {
-    if (previousToken.current && !token) {
-      void mutate(() => true, undefined, { revalidate: false }).then(() => {
-        for (const key of cache.keys()) cache.delete(key);
-      });
+    const priorAccount = previousAccount.current;
+    if (priorAccount && priorAccount !== accountId) {
+      void mutate((key) => Array.isArray(key) && key[0] === 'authenticated' && key[1] === priorAccount, undefined, { revalidate: false });
     }
-    previousToken.current = token;
-  }, [token, cache, mutate]);
+    previousAccount.current = accountId;
+  }, [accountId, mutate]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token && !COOKIE_AUTH) return;
     void bootstrapUserContext();
-    return onLiveChange("account-access", () => { void bootstrapUserContext(); }, 30_000);
+    return onLiveChange("account-access", () => {
+      if (!COOKIE_AUTH || useAuthStore.getState().isAuthenticated) void bootstrapUserContext();
+    }, 30_000);
   }, [token]);
 
   useEffect(() => {
+    if (COOKIE_AUTH) return;
     const syncSession = async (event: StorageEvent) => {
       if (event.key !== 'auth-storage' && event.key !== null) return;
       if (!event.newValue) {

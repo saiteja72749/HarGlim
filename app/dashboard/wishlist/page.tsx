@@ -80,7 +80,7 @@ export default function WishlistPage() {
   };
 
   const handleAddToCart = (item: WishlistBook) => {
-    const available = typeof item.stock === "number" ? item.stock - Number(item.reservedStock || 0) : 1;
+    const available = typeof item.stock === "number" ? item.stock : 1;
     if (available <= 0) {
       toast.error("Item is out of stock");
       return;

@@ -7,6 +7,13 @@ const resolvePackage = createRequire(resolve('package.json'));
 const fixtureId = 'a'.repeat(24);
 test.skip(process.env.HARGLIM_BROWSER_MODE !== 'fixture', 'Production quality checks use the isolated fixture server.');
 
+test('published CMS revalidation requires a verified admin', async ({ request }) => {
+  const path = '/api/content/revalidate';
+  expect((await request.post(path)).status()).toBe(401);
+  expect((await request.post(path, { headers: { Authorization: 'Bearer fixture-author' } })).status()).toBe(403);
+  expect((await request.post(path, { headers: { Authorization: 'Bearer fixture-admin' } })).status()).toBe(200);
+});
+
 test('crawler metadata, indexing headers and structured data match public records', async ({ request, browser, baseURL }) => {
   const headers = { 'User-Agent': 'Googlebot' };
   const descriptions = new Set<string>();
@@ -56,7 +63,10 @@ for (const [role, paths] of [
   ['author', ['/author', '/author/royalties']],
   ['admin', ['/admin', '/admin/payments', '/admin/spotlights']],
 ] as const) {
-  test(`${role} representative screens have no critical axe violations`, async ({ page }, testInfo) => {
+  test(`${role} representative screens have no critical axe violations`, async ({ page, baseURL }, testInfo) => {
+    const siteOrigin = new URL(baseURL!).origin;
+    const apiOrigin = new URL(process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:3766/api').origin;
+    await page.route(url => url.origin !== siteOrigin && url.origin !== apiOrigin, route => route.abort());
     await page.setViewportSize({ width: 390, height: 844 });
     if (role !== 'visitor') await page.addInitScript(({ id, role }) => localStorage.setItem('auth-storage', JSON.stringify({ version: 0, state: {
       token: `fixture-${role}`, isAuthenticated: true, user: { _id: id, name: `Audit ${role}`, email: `${role}@example.invalid`, role, isActive: true },

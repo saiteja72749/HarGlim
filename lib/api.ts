@@ -9,6 +9,7 @@ import { record } from '@/lib/api-error';
 import { createPublicApiCache } from '@/lib/public-api-cache';
 import { notifyLiveChange, onLiveChange } from '@/lib/live-sync';
 import { API_URL } from '@/config/backend.mjs';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 
 const api = axios.create({
   baseURL: API_URL,
@@ -57,6 +58,7 @@ api.get = ((url: string, config: AxiosRequestConfig = {}) => {
 let isRefreshing = false;
 let refreshingSessionToken: string | null = null;
 let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
+let cookieRefresh: { version: number; promise: Promise<unknown> } | undefined;
 
 const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach((prom) => {
@@ -79,11 +81,19 @@ api.interceptors.request.use(
       config.headers.delete('Authorization');
       config.withCredentials = false;
     }
+    if (COOKIE_AUTH && (!config.publicRead || /^\/auth\/(login|register|google|refresh)$/.test(config.url || ''))) {
+      const sessionVersion = useAuthStore.getState().sessionVersion;
+      config.cookieSession ??= sessionVersion;
+      if (config.cookieSession !== sessionVersion) throw new axios.CanceledError('The session changed.');
+      config.headers.delete('Authorization');
+      config.headers.set('X-Auth-Mode', 'cookie');
+      config.withCredentials = true;
+    }
     if (typeof window !== 'undefined' && (!config.publicRead || /^\/auth\//.test(config.url || ''))) {
       config.adapter = 'fetch';
       config.fetchOptions = { ...config.fetchOptions, redirect: 'error', cache: 'no-store' };
     }
-    if (typeof window !== 'undefined' && !config.publicRead) {
+    if (!COOKIE_AUTH && typeof window !== 'undefined' && !config.publicRead) {
       const state = useAuthStore.getState();
       if (state.token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${state.token}`;
@@ -126,6 +136,9 @@ function diagnosticPath(url: string) {
 
 api.interceptors.response.use(
   (response) => {
+    if (COOKIE_AUTH && response.config.cookieSession !== undefined && response.config.cookieSession !== useAuthStore.getState().sessionVersion) {
+      throw new axios.CanceledError('The session changed.');
+    }
     if (!isRejectedEnvelope(response.data)) return response;
     throw new AxiosError('The backend rejected the operation.', 'ERR_API_REJECTED', response.config, undefined, response);
   },
@@ -180,9 +193,35 @@ api.interceptors.response.use(
   },
   async (error) => {
     const originalRequest = error.config;
+    const cookieSession = originalRequest?.cookieSession;
+    if (COOKIE_AUTH && error.response?.status === 401 && typeof cookieSession === 'number' && !originalRequest.publicRead) {
+      const current = useAuthStore.getState();
+      if (cookieSession !== current.sessionVersion) throw error;
+      if (originalRequest._retry) {
+        current.logout({ revoke: false });
+        throw error;
+      }
+      if (!cookieRefresh || cookieRefresh.version !== cookieSession) {
+        const promise = api.post('/auth/refresh', {}, { publicRead: true, timeout: 15_000 });
+        const flight = { version: cookieSession, promise };
+        cookieRefresh = flight;
+        void promise.finally(() => { if (cookieRefresh === flight) cookieRefresh = undefined; }).catch(() => undefined);
+      }
+      try {
+        await cookieRefresh.promise;
+      } catch (refreshError) {
+        if (useAuthStore.getState().sessionVersion === cookieSession && [401, 403].includes(describeApiError(refreshError).response?.status ?? 0)) {
+          useAuthStore.getState().logout({ revoke: false });
+        }
+        throw refreshError;
+      }
+      if (useAuthStore.getState().sessionVersion !== cookieSession || !/^(get|head|options)$/i.test(originalRequest.method ?? 'get')) throw error;
+      originalRequest._retry = true;
+      return api(originalRequest);
+    }
 
     if (
-      error.response?.status === 401 &&
+      !COOKIE_AUTH && error.response?.status === 401 &&
       originalRequest && !originalRequest._retry && !originalRequest.publicRead &&
       !originalRequest.url?.includes('/auth/login') &&
       !originalRequest.url?.includes('/auth/google') &&
@@ -286,7 +325,8 @@ let contextRequest: {
 } | null = null;
 
 export async function bootstrapUserContext(overrideToken?: string): Promise<UserContextData | null> {
-  const requestToken = overrideToken || useAuthStore.getState().token;
+  const initial = useAuthStore.getState();
+  const requestToken = COOKIE_AUTH ? `cookie:${initial.sessionVersion}` : overrideToken || initial.token;
   if (!requestToken) return null;
   if (contextRequest?.session.token === requestToken) return contextRequest.promise;
   const requestSession = { token: requestToken };
@@ -297,7 +337,7 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
   const request: Promise<UserContextData | null> = (async () => {
     try {
       const headers: Record<string, string> = {};
-      if (overrideToken) {
+      if (overrideToken && !COOKIE_AUTH) {
         headers.Authorization = `Bearer ${overrideToken}`;
       }
 
@@ -307,8 +347,8 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
       const contextRecord = record(contextData), backendUser = record(contextRecord.user), capabilities = record(contextRecord.capabilities);
       if (!['reader', 'author', 'admin', 'visitor'].includes(String(backendUser.role)) || typeof backendUser.isActive !== 'boolean' || typeof (backendUser._id || backendUser.id) !== 'string' || !['canPublish', 'canAccessAuthorDashboard', 'canAdminister'].every((key) => typeof capabilities[key] === 'boolean')) throw new Error('The backend returned an invalid session context.');
 
-      const token = useAuthStore.getState().token;
-      if (!token || config.headers.get('Authorization') !== `Bearer ${token}`) return null;
+      const current = useAuthStore.getState();
+      if (COOKIE_AUTH ? current.sessionVersion !== initial.sessionVersion : !current.token || config.headers.get('Authorization') !== `Bearer ${current.token}`) return null;
 
       if (contextData && contextData.capabilities) {
         useAuthStore.getState().setUserContext(contextData);
@@ -319,7 +359,7 @@ export async function bootstrapUserContext(overrideToken?: string): Promise<User
       return null;
     } catch (error) {
       const current = useAuthStore.getState();
-      if (current.token === requestSession.token) {
+      if (COOKIE_AUTH ? current.sessionVersion === initial.sessionVersion : current.token === requestSession.token) {
         const failure = describeApiError(error);
         const code = failure.response?.data.error;
         if (failure.response?.status === 403 && (code === 'USER_INACTIVE' || code === 'ACCOUNT_DISABLED')) {

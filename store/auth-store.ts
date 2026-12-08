@@ -3,6 +3,7 @@ import { persist, createJSONStorage, type StateStorage } from 'zustand/middlewar
 import { Role, UserContextData } from '@/types';
 import { record } from '@/lib/api-error';
 import { API_URL } from '@/config/backend.mjs';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 
 export interface User {
   _id: string;
@@ -34,9 +35,10 @@ interface AuthState {
   contextStatus: ContextStatus;
   /** In-memory verification only; never trust this flag from persisted browser data. */
   contextVerified: boolean;
+  sessionVersion: number;
   
   // Actions
-  login: (user: User, token: string, refreshToken?: string, refreshTokenExpiresAt?: string) => void;
+  login: (user: User, token?: string, refreshToken?: string, refreshTokenExpiresAt?: string) => void;
   setUserContext: (context: UserContextData) => void;
   setAuthStatus: (status: AuthStatus) => void;
   setContextStatus: (status: ContextStatus) => void;
@@ -58,17 +60,25 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
       authStatus: 'idle',
       contextStatus: 'idle',
       contextVerified: false,
+      sessionVersion: 0,
       
-      login: (user: User, token: string, refreshToken?: string, refreshTokenExpiresAt?: string) => 
-        set({ 
+      login: (user, token, refreshToken, refreshTokenExpiresAt) => {
+        if (!user._id || (!COOKIE_AUTH && !token)) throw new Error('The backend did not return a valid session.');
+        const prior = get();
+        const same = !COOKIE_AUTH && prior.isAuthenticated && prior.user?._id === user._id;
+        set({
           user, 
-          token, 
-          refreshToken: refreshToken || null,
+          token: COOKIE_AUTH ? null : token ?? null,
+          refreshToken: COOKIE_AUTH ? null : refreshToken || null,
           refreshTokenExpiresAt: refreshTokenExpiresAt || null,
           isAuthenticated: true,
           authStatus: 'context-loading',
-          contextVerified: get().isAuthenticated && get().user?._id === user._id ? get().contextVerified : false,
-        }),
+          userContext: same ? prior.userContext : null,
+          contextStatus: same ? prior.contextStatus : 'idle',
+          contextVerified: same && prior.contextVerified,
+          sessionVersion: same ? prior.sessionVersion : prior.sessionVersion + 1,
+        });
+      },
 
       setUserContext: (userContext: UserContextData) =>
         set((state: AuthState) => {
@@ -80,7 +90,9 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
           const unchanged = state.user?._id === id && state.user?.role === role && state.user?.profileImage === profileImage && state.user?.profilePicture === profileImage && state.user?.name === userContext.user.name && state.user?.email === userContext.user.email && state.user?.isActive === userContext.user.isActive;
           return {
             userContext,
-            user: state.user ? (unchanged ? state.user : { ...state.user, _id: id, id, role, profileImage, profilePicture: profileImage, name: userContext.user.name, email: userContext.user.email, isActive: userContext.user.isActive }) : null,
+            user: state.user || COOKIE_AUTH ? (unchanged ? state.user : { ...(state.user?._id === id ? state.user : {}), _id: id, id, role, profileImage, profilePicture: profileImage, name: userContext.user.name, email: userContext.user.email, isActive: userContext.user.isActive }) : null,
+            isAuthenticated: COOKIE_AUTH || state.isAuthenticated,
+            sessionVersion: (COOKIE_AUTH && !state.user) || (state.user && state.user._id !== id) ? state.sessionVersion + 1 : state.sessionVersion,
             authStatus: 'authenticated',
             contextVerified: true,
           };
@@ -99,7 +111,9 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
         set({ isLoading }),
 
       logout: (options) => {
+        const session = get();
         const finish = () => {
+          if (get().sessionVersion !== session.sessionVersion) return;
           if (typeof window !== 'undefined') {
             window.localStorage.removeItem('cart-storage');
             window.localStorage.removeItem('harglim_shared_royalties');
@@ -115,19 +129,22 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
             authStatus: 'idle',
             contextStatus: 'idle',
             contextVerified: false,
+            sessionVersion: session.sessionVersion + 1,
+            ...(COOKIE_AUTH && { contextStatus: 'ready' as const }),
           });
           if (options?.redirectToHome && typeof window !== 'undefined') {
             // End the session with a document navigation, avoiding the route-guard race.
             window.location.replace('/');
           }
         };
-        const session = get();
         let revocation: Promise<unknown> = Promise.resolve();
-        if (options?.revoke !== false && typeof window !== 'undefined' && (session.token || session.refreshToken)) {
+        if (options?.revoke !== false && typeof window !== 'undefined' && (COOKIE_AUTH || session.token || session.refreshToken)) {
           revocation = fetch(`${API_URL}/auth/logout`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) },
-            body: JSON.stringify({ refreshToken: session.refreshToken || undefined }),
+            headers: { 'Content-Type': 'application/json', ...(COOKIE_AUTH ? { 'X-Auth-Mode': 'cookie' } : session.token ? { Authorization: `Bearer ${session.token}` } : {}) },
+            credentials: COOKIE_AUTH ? 'include' : 'omit',
+            body: JSON.stringify(COOKIE_AUTH ? {} : { refreshToken: session.refreshToken || undefined }),
+            cache: 'no-store',
             signal: AbortSignal.timeout(15_000),
             keepalive: true,
             redirect: 'error',
@@ -149,6 +166,7 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
       name: 'auth-storage',
       storage: createJSONStorage(getStorage),
         merge: (persisted, current) => {
+          if (COOKIE_AUTH) return current;
           const data = record(persisted), cached = record(data.user);
           const id = typeof cached._id === 'string' ? cached._id : typeof cached.id === 'string' ? cached.id : '';
           const role = cached.role;
@@ -171,7 +189,7 @@ export const createAuthStore = (getStorage: () => StateStorage = () => window.lo
             contextVerified: current.user?._id === id && current.contextVerified,
           };
         },
-      partialize: (state: AuthState) => ({ 
+      partialize: (state: AuthState) => COOKIE_AUTH ? {} : ({
         user: state.user, 
         token: state.token, 
         refreshToken: state.refreshToken,

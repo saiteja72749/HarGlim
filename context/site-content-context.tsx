@@ -5,10 +5,11 @@ import { describeApiError, publicApiMessage, record } from "@/lib/api-error";
 
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import api, { getPublic, invalidateApiCache } from '@/lib/api';
+import api from '@/lib/api';
 import { useAuthStore } from '@/store/auth-store';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 import { notifyLiveChange, onLiveChange } from '@/lib/live-sync';
-import { defaultSiteContent, editableAnnouncementIndex, fromBackendContent, publicSiteContent, type SiteContent } from '@/lib/site-content';
+import { defaultSiteContent, editableAnnouncementIndex, fromBackendContent, publicSiteContent, readPublishedSiteContent, type SiteContent } from '@/lib/site-content';
 export { defaultSiteContent, fromBackendContent } from '@/lib/site-content';
 export type { SiteContent } from '@/lib/site-content';
 
@@ -221,15 +222,6 @@ export function invalidJsonField(content: Partial<SiteContent>): { key: keyof Si
   return null;
 }
 
-async function fetchBackendContent(readback = false): Promise<Record<string, unknown>> {
-  const res = readback
-    ? await api.get('/content', { cache: 'no-store', publicRead: true })
-    : await getPublic('/content');
-  const apiData = res?.data?.data || res?.data;
-  if (!apiData || typeof apiData !== 'object' || Array.isArray(apiData)) throw new Error('The backend returned invalid site content.');
-  return apiData;
-}
-
 export function SiteContentProvider({ children, initialContent = null }: { children: React.ReactNode; initialContent?: SiteContent | null }) {
   const [content, setContent] = useState<SiteContent>(() => initialContent ?? defaultSiteContent);
   const [loading, setLoading] = useState(!initialContent);
@@ -248,7 +240,7 @@ export function SiteContentProvider({ children, initialContent = null }: { child
   const refreshContent = useCallback(async () => {
       setLoading(true);
       try {
-        const apiData = await fetchBackendContent();
+        const apiData = await readPublishedSiteContent();
         applyBackendContent(apiData);
         setError(null);
       } catch (err) {
@@ -264,8 +256,7 @@ export function SiteContentProvider({ children, initialContent = null }: { child
   }, [initialContent, refreshContent]);
 
   useEffect(() => {
-    return onLiveChange('site-content', (reason) => {
-      if (reason === 'change') invalidateApiCache('/content');
+    return onLiveChange('site-content', () => {
       void refreshContent();
     }, 60_000);
   }, [refreshContent]);
@@ -283,16 +274,18 @@ export function SiteContentProvider({ children, initialContent = null }: { child
     const payload = toBackendPayload(updated, adminDocument);
     await api.put('/admin/content', payload);
     try {
+      if (!COOKIE_AUTH) {
+        const token = useAuthStore.getState().token;
+        const refreshed = await fetch('/api/content/revalidate', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+        if (!refreshed.ok) throw new Error('Published metadata could not be refreshed.');
+      }
       const [stored, adminReadback] = await Promise.all([
-        fetchBackendContent(true), api.get('/admin/content', { cache: 'no-store' }),
+        readPublishedSiteContent(COOKIE_AUTH ? 'fresh' : undefined), api.get('/admin/content', { cache: 'no-store' }),
       ]);
       const savedAdminDocument: unknown = adminReadback.data?.data ?? adminReadback.data;
       verifyPreservedContent(payload, savedAdminDocument);
       const merged = applyBackendContent(stored);
-      const token = useAuthStore.getState().token;
-      const refreshed = await fetch('/api/content/revalidate', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
-      if (!refreshed.ok) throw new Error('Published metadata could not be refreshed.');
-      return { stored: merged, notSaved: [...new Set([...unsavedKeys(updated, merged), ...canonicalContentNotSaved(updated, stored), ...canonicalContentNotSaved(updated, savedAdminDocument)])], verified: true };
+      return { stored: merged, notSaved: [...new Set([...unsavedKeys(updated, merged), ...canonicalContentNotSaved(updated, savedAdminDocument)])], verified: true };
     } catch {
       setError('Changes were sent, but the saved website information could not be verified. Please retry.');
       return { stored: content, notSaved: Object.keys(newFields) as (keyof SiteContent)[], verified: false };

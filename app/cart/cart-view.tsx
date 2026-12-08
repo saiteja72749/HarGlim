@@ -24,7 +24,7 @@ function CartItemRow({ item }: { item: CartItem }) {
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const price = getCartUnitPrice(item.book);
   const stock = publishedNumber(item.book.stock);
-  const available = stock === null ? Infinity : Math.max(0, stock - (publishedNumber(item.book.reservedStock) ?? 0));
+  const available = stock === null ? Infinity : Math.max(0, stock);
 
   return (
     <div className="rounded-2xl border border-border bg-card p-4 sm:p-6">

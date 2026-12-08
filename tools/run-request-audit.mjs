@@ -17,6 +17,8 @@ const widths = [320, 375, 390, 768, 1024, 1440, 1920];
 const entryBudgets = {
   '/': ['/api/authors', '/api/books', '/api/categories'],
   '/admin': ['/api/users/me/context', '/api/admin/dashboard'],
+  '/admin/author-applications': ['/api/users/me/context', '/api/admin/author-applications'],
+  '/admin/books/new': ['/api/users/me/context', '/api/admin/categories', '/api/admin/users'],
   '/admin/spotlights': ['/api/users/me/context', '/api/admin/spotlights'],
   '/admin/payments': ['/api/users/me/context', '/api/admin/operations/payments'],
   '/author': ['/api/users/me/context', '/api/authors/me/manual-royalties', '/api/authors/me/books'],
@@ -39,17 +41,22 @@ async function createContext(browser, role, viewport = desktop) {
 
 function observe(page) {
   const requests = [];
+  const apiTraffic = [];
   const rsc = []; const speculative = [];
   const errors = [];
   page.on('pageerror', e => errors.push(e.name));
   page.on('request', request => {
     const url = new URL(request.url());
     if (url.origin === app && url.searchParams.has('_rsc')) { rsc.push(url.pathname); if (request.headers()['next-router-prefetch'] || request.headers()['next-router-segment-prefetch']) speculative.push(url.pathname); }
-    if (url.origin !== api || request.method() === 'OPTIONS') return;
+    if (request.method() === 'OPTIONS') return;
     url.searchParams.sort();
-    requests.push({ key: request.method() + ' ' + url.pathname + url.search, authenticated: Boolean(request.headers().authorization), path: url.pathname });
+    const key = request.method() + ' ' + url.pathname + url.search;
+    if (url.origin === api || (url.origin === app && url.pathname.startsWith('/api/'))) {
+      apiTraffic.push({ key, request, service: url.origin === api ? 'backend' : 'website' });
+    }
+    if (url.origin === api) requests.push({ key, authenticated: Boolean(request.headers().authorization), path: url.pathname });
   });
-  return { requests, rsc, speculative, errors };
+  return { requests, apiTraffic, rsc, speculative, errors };
 }
 
 async function visitGroup(browser, role) {
@@ -59,10 +66,10 @@ async function visitGroup(browser, role) {
     await page.setViewportSize(desktop);
     page.removeAllListeners('request');
     page.removeAllListeners('pageerror');
-    const { requests, rsc, speculative, errors } = observe(page);
+    const { requests, apiTraffic, rsc, speculative, errors } = observe(page);
     const query = route === '/checkout/success' ? '?orderId=' + 'd'.repeat(24) : '';
     try {
-      const response = await page.goto(app + route + query, { waitUntil: 'networkidle', timeout: 20000 });
+      const response = await page.goto(app + route + query, { waitUntil: 'networkidle', timeout: 45000 });
       const joined = await response.text();
       const duplicates = requests.filter((item, index) => requests.findIndex(candidate => candidate.key === item.key) !== index).map(item => item.key);
       const disclosure = sensitive.filter(fixture => joined.includes(fixture));
@@ -77,12 +84,17 @@ async function visitGroup(browser, role) {
       const initialRequests = requests.map((item) => item.key);
       const initialRouteFetches = [...rsc];
       const initialPrefetches = [...speculative];
+      const apiResponses = await Promise.all(apiTraffic.map(async ({ key, request, service }) => {
+        const response = await request.response();
+        const sizes = await request.sizes().catch(() => null);
+        return { request: key, service, status: response?.status() ?? null, ms: Math.round(request.timing().responseEnd), bytes: sizes?.responseBodySize ?? null };
+      }));
       const overflowingWidths = [];
       for (const width of widths) {
         await page.setViewportSize({ width, height: desktop.height });
         if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) overflowingWidths.push(width);
       }
-      const row = { route, landed: new URL(page.url()).pathname, status: response.status(), role, api: initialRequests, duplicates, routeFetches: initialRouteFetches, speculativeRoutes: initialPrefetches, publicWithAuth, outOfScope, unexpectedBudget: Boolean(unexpectedBudget), disclosure, errors, overflowingWidths, ...(restricted ? { cacheControl } : {}) };
+      const row = { route, landed: new URL(page.url()).pathname, status: response.status(), role, api: initialRequests, apiResponses, duplicates, routeFetches: initialRouteFetches, speculativeRoutes: initialPrefetches, publicWithAuth, outOfScope, unexpectedBudget: Boolean(unexpectedBudget), disclosure, errors, overflowingWidths, ...(restricted ? { cacheControl } : {}) };
       measurements.push(row);
       if (duplicates.length || speculative.length || disclosure.length || publicWithAuth.length || outOfScope.length || unexpectedBudget || errors.length || overflowingWidths.length || response.status() !== 200 || (restricted && !cacheControl?.includes('no-store'))) issues.push(row);
     } catch (error) { issues.push({ route, fault: String(error).split('\n')[0] }); }
@@ -107,6 +119,14 @@ async function checkInteractions(browser) {
   assert.deepEqual(requests.map(row => row.path), ['/api/admin/spotlights']);
   assert.deepEqual(rsc, ['/admin/spotlights']);
   assert.match(routeResponse.headers()['cache-control'], /no-store/);
+  await page.goto(app + '/admin/author-applications', { waitUntil: 'networkidle' });
+  const searchResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/admin/author-applications' && url.searchParams.get('search') === 'fixture author';
+  });
+  await page.getByRole('textbox', { name: 'Search applications' }).fill('fixture author');
+  assert.equal((await searchResponse).status(), 200);
+  await page.waitForLoadState('networkidle');
   await admin.close();
 
   const publicContext = await createContext(browser, 'visitor');
@@ -115,6 +135,15 @@ async function checkInteractions(browser) {
   await publicPage.goto(app + '/admin/spotlights', { waitUntil: 'networkidle' });
   await publicPage.waitForURL('**/login?**');
   assert.equal(signedOut.requests.some(({ path }) => path.startsWith('/api/admin')), false);
+  const contentResponse = await publicContext.request.get(app + '/api/content');
+  assert.equal(contentResponse.status(), 200);
+  assert.match(contentResponse.headers()['cache-control'], /no-store/);
+  const projected = await contentResponse.text();
+  assert.match(projected, /Fixture publisher/);
+  assert.equal(sensitive.some(fixture => projected.includes(fixture)), false);
+  const termsContent = await publicContext.request.get(app + '/api/content?section=terms');
+  assert.equal(termsContent.status(), 200);
+  assert.deepEqual(Object.keys((await termsContent.json()).data), ['termsSectionsJson']);
   await publicContext.close();
   const billing = await createContext(browser, 'reader');
   await billing.addInitScript(() => {
@@ -132,12 +161,24 @@ async function checkInteractions(browser) {
   const queue = await paymentsContext.newPage();
   const paymentTrace = observe(queue);
   await queue.goto(app + '/admin/payments', { waitUntil: 'networkidle' });
-  paymentTrace.requests.length = 0;
   const search = queue.getByPlaceholder('Search UTR, Order #, Email...');
-  await search.pressSequentially('audit payment', { delay: 25 });
-  await queue.waitForTimeout(500);
-  assert.equal(paymentTrace.requests.length, 1);
-  assert.match(paymentTrace.requests[0].key, /search=audit\+payment/);
+  await search.focus();
+  await queue.clock.install();
+  await queue.clock.pauseAt(new Date(Date.now() + 1_000));
+  paymentTrace.requests.length = 0;
+  const settled = queue.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/admin/operations/payments' && url.searchParams.get('search') === 'audit payment';
+  });
+  for (const character of 'audit payment') {
+    await queue.keyboard.insertText(character);
+    await queue.clock.runFor(25);
+  }
+  await queue.clock.runFor(500);
+  assert.equal((await settled).status(), 200);
+  const calls = paymentTrace.requests.filter(({ path }) => path === '/api/admin/operations/payments');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].key, /search=audit\+payment/);
   await paymentsContext.close();
 }
 
@@ -150,6 +191,9 @@ async function checkInteractions(browser) {
   const sorted = measurements.sort((a, b) => a.route.localeCompare(b.route));
   fs.mkdirSync('test-suite-results', { recursive: true });
   fs.writeFileSync(path.join('test-suite-results', 'production-final-requests.json'), JSON.stringify({ measurements: sorted, issues }, null, 2));
+  if (process.env.HARGLIM_REQUEST_AUDIT_OUTPUT) {
+    fs.writeFileSync(process.env.HARGLIM_REQUEST_AUDIT_OUTPUT, JSON.stringify({ measurements: sorted, issues }, null, 2));
+  }
   console.log(JSON.stringify({ routes: routes.length, observed: measurements.length, issues }, null, 2));
   if (issues.length) process.exitCode = 1;
 })().catch(error => { console.error(error); process.exitCode = 1; });

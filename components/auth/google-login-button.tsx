@@ -6,6 +6,7 @@ import { describeApiError } from "@/lib/api-error";
 import { useEffect, useEffectEvent, useState, useRef } from "react";
 import { useAuthStore } from "@/store/auth-store";
 import api, { bootstrapUserContext } from "@/lib/api";
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 import toast from "react-hot-toast";
 import { Loader2 } from "lucide-react";
 
@@ -115,7 +116,7 @@ export function GoogleLoginButton({
       const authData = data?.data || data;
       const { user, token, refreshToken, refreshTokenExpiresAt } = authData;
 
-      if (!token || !user) {
+      if ((!COOKIE_AUTH && !token) || !user) {
         throw new Error("Invalid authentication payload returned from server.");
       }
 

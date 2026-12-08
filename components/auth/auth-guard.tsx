@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 import { useHydration } from '@/hooks/useHydration';
 import { bootstrapUserContext } from '@/lib/api';
 import { ErrorState } from '@/components/ui/error-state';
+import { COOKIE_AUTH } from '@/lib/auth-mode';
 
 export function AuthGuard({
   children,
@@ -25,7 +26,8 @@ export function AuthGuard({
   // fresh /users/me/context (SessionBootstrap) before redirecting, so a reader
   // who was just approved as an author lands on /author instead of bouncing.
   const awaitingFreshRole =
-    isAuthenticated && (!contextVerified || (roleMismatch && contextStatus !== 'ready'));
+    (COOKIE_AUTH && !isAuthenticated && contextStatus !== 'ready') ||
+    (isAuthenticated && (!contextVerified || (roleMismatch && contextStatus !== 'ready')));
 
   useEffect(() => {
     if (!mounted || isLoading || awaitingFreshRole) return;
@@ -45,7 +47,7 @@ export function AuthGuard({
     }
   }, [mounted, isAuthenticated, isLoading, awaitingFreshRole, roleMismatch, router, pathname, user]);
 
-  if (mounted && isAuthenticated && contextStatus === 'error' && (!contextVerified || roleMismatch)) {
+  if (mounted && (isAuthenticated || COOKIE_AUTH) && contextStatus === 'error' && (!contextVerified || roleMismatch)) {
     return <ErrorState title="Session could not be verified" message="Retry when your connection is available." onRetry={() => { void bootstrapUserContext(); }} />;
   }
   if (mounted && isAuthenticated && contextVerified && userContext?.user.isActive === false) {

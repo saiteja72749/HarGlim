@@ -1,6 +1,8 @@
 "use client";
 
 import { scheduleRequest } from "@/lib/schedule-request";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { parseCollectionPage } from "@/lib/catalog-data";
 import { describeApiError, record } from "@/lib/api-error";
 import { accountId, adminResponse, adminRows } from "@/lib/admin-account-api";
 import { notifyLiveChange } from "@/lib/live-sync";
@@ -46,6 +48,7 @@ type AuthorApplication = {
   name?: string;
   penName?: string;
   phone?: string;
+  user?: { name?: string; email?: string } | null;
   portfolioUrl?: string;
   status: string;
 };
@@ -55,30 +58,47 @@ export default function AdminAuthorApplicationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [legacy, setLegacy] = useState(false);
+  const search = useDebouncedValue(searchQuery.trim());
+  const request = useRef<AbortController | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const saving = useRef(false);
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
   const fetchApplications = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError(false);
     try {
-      const params: Record<string, string | number> = {};
+      const params: Record<string, string | number> = { page, limit: 25 };
       if (statusFilter !== "all") params.status = statusFilter;
-      if (searchQuery.trim()) params.search = searchQuery.trim();
+      if (search) params.search = search;
 
-      const { data } = await api.get("/admin/author-applications", { params, cache: "no-store" });
-      setApplications(adminRows<AuthorApplication>(data, "applications"));
+      const { data } = await api.get("/admin/author-applications", { params, cache: "no-store", signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const result = parseCollectionPage<AuthorApplication>(data, "applications");
+      setApplications(result.items);
+      setLegacy(result.pages === null);
+      setPages(result.pages ?? 1);
+      if (result.pages && page > result.pages) setPage(result.pages);
     } catch (err) {
+      if (controller.signal.aborted) return;
       console.error("Failed to fetch author applications:", describeApiError(err));
       setError(true);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [searchQuery, statusFilter]);
+  }, [statusFilter, page, search]);
 
-  useEffect(() => scheduleRequest(fetchApplications), [fetchApplications]);
+  useEffect(() => {
+    const cancel = scheduleRequest(fetchApplications);
+    return () => { cancel(); request.current?.abort(); };
+  }, [fetchApplications]);
 
   const changeApplicationStatus = async (id: string, status: "approved" | "rejected") => {
     if (saving.current) return;
@@ -113,13 +133,11 @@ export default function AdminAuthorApplicationsPage() {
     }
   };
 
-  const filteredApps = applications.filter((app) => {
-    const name = (app.fullName || app.penName || app.name || "").toLowerCase();
-    const email = (app.email || "").toLowerCase();
-    const phone = (app.phone || "").toLowerCase();
-    const query = searchQuery.toLowerCase();
-    return name.includes(query) || email.includes(query) || phone.includes(query);
-  });
+  const query = searchQuery.trim().toLowerCase();
+  const filteredApps = !legacy ? applications : applications.filter((app) =>
+    [app.fullName, app.penName, app.name, app.user?.name, app.email, app.user?.email, app.phone]
+      .some((field) => (field || "").toLowerCase().includes(query))
+  );
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto">
@@ -139,9 +157,11 @@ export default function AdminAuthorApplicationsPage() {
           <div className="relative flex-1 w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#5C6E6E]" />
             <Input
-              placeholder="Search applications by Name, Pen Name, Email, or Phone..."
+              aria-label="Search applications"
+              placeholder={legacy ? "Search by name, email or phone" : "Search by name or email"}
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              maxLength={100}
+              onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
               className="pl-9 bg-white border-[#E2E6DF]"
             />
           </div>
@@ -150,7 +170,7 @@ export default function AdminAuthorApplicationsPage() {
             {["all", "pending", "approved", "rejected"].map((tab) => (
               <button
                 key={tab}
-                onClick={() => setStatusFilter(tab)}
+                onClick={() => { setStatusFilter(tab); setPage(1); }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize transition-all whitespace-nowrap ${
                   statusFilter === tab
                     ? "bg-[#0F3D3E] text-white shadow-xs"
@@ -200,7 +220,7 @@ export default function AdminAuthorApplicationsPage() {
                         {/* Name & Pen Name */}
                         <TableCell className="align-top py-3">
                           <div className="font-serif font-bold text-[#0F3D3E] text-sm">
-                            {app.fullName || app.name || "Writer Candidate"}
+                            {app.fullName || app.name || app.user?.name || "Writer Candidate"}
                           </div>
                           {app.penName && app.penName !== app.fullName && (
                             <span className="text-[11px] text-[#5C6E6E] block font-sans">
@@ -222,7 +242,7 @@ export default function AdminAuthorApplicationsPage() {
                         {/* Email & Phone */}
                         <TableCell className="align-top py-3">
                           <div className="font-sans text-[#5C6E6E] font-medium">
-                            {app.email || "N/A"}
+                            {app.email || app.user?.email || "N/A"}
                           </div>
                           {app.phone && (
                             <div className="font-mono text-[11px] text-[#0F3D3E] mt-0.5">
@@ -292,6 +312,11 @@ export default function AdminAuthorApplicationsPage() {
           </CardContent>
         </Card>
       )}
+      {pages > 1 && <nav aria-label="Application pages" className="flex flex-wrap items-center justify-center gap-3">
+        <Button variant="outline" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+        <span className="text-sm">Page {page} of {pages}</span>
+        <Button variant="outline" disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+      </nav>}
     </div>
   );
 }

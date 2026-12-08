@@ -31,9 +31,11 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import toast from "react-hot-toast";
-import { createAuthorUser } from "@/lib/admin-authors";
+import { createAuthorUser, invitationLabels, type AuthorInvitation } from "@/lib/admin-authors";
+import { AuthorInvitationStatus } from "@/components/admin/author-invitation-status";
+import { adminRows } from "@/lib/admin-account-api";
 
-import { createBackendCategory, fetchAllCategories } from "@/lib/categories";
+import { createBackendCategory } from "@/lib/categories";
 import { categoryIsActive, resolveCategoryId } from "@/lib/category-data";
 import { useBookCategories } from "@/hooks/use-book-categories";
 import { isValidEmailAddress, normalizeEmailForStorage } from "@/lib/email";
@@ -51,7 +53,7 @@ type AuthorAccount = {
   email?: string; role?: string; bio?: string; user?: AccountRef; userId?: AccountRef; authorId?: AccountRef;
   account?: AccountRef; profile?: { user?: AccountRef; userId?: AccountRef };
 };
-type AuthorOption = { _id: string; name: string; email: string; role: string; bio?: string };
+type AuthorOption = { _id: string; name: string; email: string; role: string };
 const accountDetails = (value: AccountRef | undefined) => typeof value === "object" ? value : undefined;
 
 const isObjectId = (value: unknown) => /^[0-9a-fA-F]{24}$/.test(String(value || ""));
@@ -145,6 +147,7 @@ export default function AddBookPage() {
   const [authorSearchQuery, setAuthorSearchQuery] = useState(initialAuthor);
   const [selectedAuthorId, setSelectedAuthorId] = useState<string>("");
   const [selectedAuthorName, setSelectedAuthorName] = useState<string>("");
+  const [invitation, setInvitation] = useState<AuthorInvitation | null>(null);
 
   // Quick Create Author Modal State
   const [addAuthorModalOpen, setAddAuthorModalOpen] = useState(false);
@@ -179,13 +182,12 @@ export default function AddBookPage() {
     deliveryCharges: "",
   });
 
-  // Fetch all registered & public authors immediately on mount
+  // Load a small first page. Search can find authors outside this page.
   const loadAllAuthors = useCallback(async () => {
     setFetchingAuthors(true);
     try {
-      // Every author is a user with role "author": GET /admin/users (limit max 100).
       const resUsers = await api.get("/admin/users", {
-        params: { role: "author", limit: 100 },
+        params: { role: "author", limit: 20 },
         cache: "no-store",
       });
       const list = resUsers?.data?.data?.users ?? resUsers?.data?.data;
@@ -205,30 +207,18 @@ export default function AddBookPage() {
           name: getAuthorName(item),
           email: getAuthorEmail(item),
           role: item.role || "author",
-          bio: item.bio || "",
         });
       }
 
       parsed.sort((a, b) => a.name.localeCompare(b.name));
       setAuthorsList(parsed);
 
-      if (initialAuthor) {
-        const found = parsed.find(
-          (a) =>
-            a.name.toLowerCase() === initialAuthor.toLowerCase() ||
-            (a.email && a.email.toLowerCase() === initialAuthor.toLowerCase())
-        );
-        if (found) {
-          setSelectedAuthorId((current) => current || found._id);
-          setSelectedAuthorName((current) => current || found.name);
-        }
-      }
     } catch (err) {
       console.warn("Failed to load authors:", describeApiError(err));
     } finally {
       setFetchingAuthors(false);
     }
-  }, [initialAuthor, setAuthorsList, setSelectedAuthorId, setSelectedAuthorName]);
+  }, [setAuthorsList]);
 
   useEffect(() => scheduleRequest(loadAllAuthors), [loadAllAuthors]);
 
@@ -299,21 +289,10 @@ export default function AddBookPage() {
 
       const emailToUse = normalizedEmail;
 
-      const adminUserRes = await createAuthorUser({
+      const { id: newId, invitation: nextInvitation, reused } = await createAuthorUser({
         name: quickAuthorName.trim(),
         email: emailToUse,
       });
-
-      const uData =
-        adminUserRes?.data?.data?.user ||
-        adminUserRes?.data?.user ||
-        adminUserRes?.data?.data ||
-        adminUserRes?.data;
-      const newId = uData?._id || uData?.id;
-
-      if (!newId) {
-        throw new Error("Could not retrieve account ID for newly created author.");
-      }
 
       const newAuthorObj = {
         _id: String(newId),
@@ -324,6 +303,7 @@ export default function AddBookPage() {
 
       setAuthorsList((prev) => [newAuthorObj, ...prev.filter((a) => a._id !== String(newId))]);
       setSelectedAuthorId(String(newId));
+      setInvitation(nextInvitation);
       setSelectedAuthorName(quickAuthorName.trim());
       setAuthorType("existing");
       setAuthorSearchQuery("");
@@ -331,7 +311,7 @@ export default function AddBookPage() {
       setQuickAuthorName("");
       setQuickAuthorEmail("");
 
-      toast.success(`Author "${quickAuthorName.trim()}" created and selected! ✍️`);
+      toast.success(reused ? "Existing author selected." : "Author account created and selected.");
     } catch (caughtError) {
       const err = describeApiError(caughtError);
       console.error("Failed to create author:", describeApiError(err));
@@ -350,6 +330,10 @@ export default function AddBookPage() {
       (a.email && a.email.toLowerCase().includes(q))
     );
   });
+  const selectedAuthor = authorsList.find((author) => author._id === selectedAuthorId);
+  const authorOptions = selectedAuthor && !filteredAuthors.some((author) => author._id === selectedAuthorId)
+    ? [selectedAuthor, ...filteredAuthors]
+    : filteredAuthors;
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -379,7 +363,8 @@ export default function AddBookPage() {
       return;
     }
 
-    if (fetchingCategories || categoryError || !resolveCategoryId(categoryOptions, formData.category)) {
+    const resolvedCategoryObjectId = resolveCategoryId(categoryOptions, formData.category);
+    if (fetchingCategories || categoryError || !resolvedCategoryObjectId || !isObjectId(resolvedCategoryObjectId)) {
       toast.error("Load categories and select a valid book category before saving.");
       return;
     }
@@ -425,7 +410,7 @@ export default function AddBookPage() {
           return;
         }
 
-        // Check if an existing author matches this exact name or email
+        // A name alone cannot identify an author account.
         const normalizedAuthorEmail =
           newAuthorEmail.trim()
             ? normalizeEmailForStorage(newAuthorEmail)
@@ -441,74 +426,32 @@ export default function AddBookPage() {
           return;
         }
 
-        const existingByNameOrEmail = authorsList.find((a) => {
-          const nameMatches = a.name?.toLowerCase().trim() === targetName.toLowerCase();
-          const emailMatches =
-            normalizedAuthorEmail &&
-            normalizeEmailForStorage(a.email || "").toLowerCase() === normalizedAuthorEmail.toLowerCase();
-          return nameMatches || emailMatches;
-        });
+        const matchesEmail = (item: AuthorAccount) =>
+          normalizeEmailForStorage(getAuthorEmail(item)).toLowerCase() === normalizedAuthorEmail.toLowerCase();
+        const existingAuthor = authorsList.find(matchesEmail);
 
-        if (existingByNameOrEmail && isObjectId(existingByNameOrEmail._id)) {
-          finalAuthorId = existingByNameOrEmail._id;
-          // Ensure role is author
-          await api.patch(`/admin/users/${finalAuthorId}`, { role: "author" });
+        if (existingAuthor && isObjectId(existingAuthor._id)) {
+          finalAuthorId = existingAuthor._id;
         } else {
-          const emailToUse = normalizedAuthorEmail;
-
           toast.loading(`Creating author account for "${targetName}"...`, { id: "create-author" });
 
           try {
-            // First try dedicated admin user creation API: POST /api/admin/users
-            let newUserId: string | null = null;
-            try {
-              const adminUserRes = await createAuthorUser({
-                name: targetName,
-                email: emailToUse,
-              });
-              const uData =
-                adminUserRes?.data?.data?.user ||
-                adminUserRes?.data?.user ||
-                adminUserRes?.data?.data ||
-                adminUserRes?.data;
-              newUserId = uData?._id || uData?.id;
-            } catch (caughtError) {
-              const adminErr = describeApiError(caughtError);
-              if (adminErr?.response?.status === 409) {
-                throw adminErr;
-              }
-              throw adminErr;
-            }
-
-            if (!newUserId) {
-              throw new Error("Could not retrieve account ID for newly created author.");
-            }
-
-            finalAuthorId = newUserId;
-            toast.success(`Author account created for "${targetName}"!`, { id: "create-author" });
+            const author = await createAuthorUser({ name: targetName, email: normalizedAuthorEmail });
+            finalAuthorId = author.id;
+            setInvitation(author.invitation);
+            toast.success(author.reused ? "Existing author selected." : "Author account created.", { id: "create-author" });
+            if (author.invitation) toast(invitationLabels[author.invitation.status]);
           } catch (caughtError) {
-            const regErr = describeApiError(caughtError);
-            console.warn("Author registration check/fallback:", describeApiError(regErr));
-            // If already registered by email, look up existing user
-            const lookup = await api.get("/admin/users", {
-              params: { role: "author", search: emailToUse, limit: 20 },
-            }).catch(() => null);
-            const foundUser = lookup?.data?.data?.users?.find(
-              (u: AuthorAccount) => normalizeEmailForStorage(u.email || "").toLowerCase() === emailToUse.toLowerCase()
-            );
-
-            if (foundUser?._id) {
-              finalAuthorId = foundUser._id;
-              await api.patch(`/admin/users/${finalAuthorId}/role`, { role: "author" }).catch(() => null);
-              toast.success(`Connected to existing author profile: ${targetName}`, { id: "create-author" });
-            } else {
-              toast.dismiss("create-author");
-              throw new Error(
-                regErr?.response?.data?.message ||
-                  regErr?.message ||
-                  "Failed to create author account. Please check author details."
-              );
-            }
+            toast.dismiss("create-author");
+            if (describeApiError(caughtError).response?.status !== 409) throw caughtError;
+            const { data } = await api.get("/admin/users", {
+              params: { role: "author", search: normalizedAuthorEmail, limit: 20 },
+              cache: "no-store",
+            });
+            const found = adminRows<AuthorAccount>(data, "users").find(matchesEmail);
+            const id = found && getAuthorUserId(found);
+            if (!id || !isObjectId(id)) throw caughtError;
+            finalAuthorId = id;
           }
         }
       }
@@ -539,11 +482,6 @@ export default function AddBookPage() {
           ? externalAuthorName
           : (authorsList.find((a) => (a._id) === finalAuthorId)?.name || "")
       ).trim();
-
-      // Resolve category to a valid 24-character ObjectId to prevent Mongoose CastError
-      const resolvedCategoryObjectId = resolveCategoryId(await fetchAllCategories(true), formData.category);
-
-      if (!resolvedCategoryObjectId) throw new Error("The selected category is unavailable. Refresh categories and select again.");
 
       const jsonPayload: Record<string, unknown> & { title: string; status: string; language?: string } = {
         title: formData.title.trim(),
@@ -623,6 +561,8 @@ export default function AddBookPage() {
         </div>
       </div>
 
+      {invitation && (authorType !== "existing" || selectedAuthorId === invitation.id) &&
+        <AuthorInvitationStatus key={invitation.id + invitation.status} invitation={invitation} />}
       {unconfirmed && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
         <p>{unconfirmed}</p>
         <Link href="/admin/books" className="mt-2 inline-block font-semibold underline">Check saved books</Link>
@@ -725,7 +665,7 @@ export default function AddBookPage() {
                     <p className="text-[11px] text-[#5C6E6E] mt-0.5">
                       {fetchingAuthors
                         ? "Loading authors catalog..."
-                        : `${authorsList.length} registered author${authorsList.length === 1 ? "" : "s"} available`}
+                        : `${authorsList.length} author${authorsList.length === 1 ? "" : "s"} loaded. Search to find more.`}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -781,9 +721,9 @@ export default function AddBookPage() {
                 <Select
                   value={selectedAuthorId}
                   onValueChange={(val) => {
-                    setSelectedAuthorId(val);
                     const found = authorsList.find((a) => (a._id) === val);
                     if (found) {
+                      setSelectedAuthorId(val);
                       setSelectedAuthorName(found.name || "");
                     }
                   }}
@@ -801,12 +741,12 @@ export default function AddBookPage() {
                     />
                   </SelectTrigger>
                   <SelectContent className="bg-white border-[#E2E6DF] max-h-72">
-                    {filteredAuthors.length === 0 ? (
+                    {authorOptions.length === 0 ? (
                       <div className="p-3 text-center text-xs text-[#5C6E6E]">
                         No matching authors found
                       </div>
                     ) : (
-                      filteredAuthors.map((a) => (
+                      authorOptions.map((a) => (
                         <SelectItem key={a._id} value={a._id} className="text-xs py-2">
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-[#0F3D3E]">{a.name}</span>
@@ -1244,7 +1184,7 @@ export default function AddBookPage() {
               Add New Author
             </DialogTitle>
             <DialogDescription className="text-xs text-[#5C6E6E]">
-              Create an author account and select it for this book. Email is optional.
+              Create an author account and select it for this book. Enter a valid email for the invitation.
             </DialogDescription>
           </DialogHeader>
 
@@ -1270,6 +1210,7 @@ export default function AddBookPage() {
               <Input
                 id="quickAuthorEmail"
                 type="email"
+                required
                 placeholder="author@example.com"
                 value={quickAuthorEmail}
                 onChange={(e) => setQuickAuthorEmail(e.target.value)}

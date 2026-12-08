@@ -197,7 +197,7 @@ export function BookDetailView({ initialBook }: { initialBook: Book | null }) {
   const pageCount = publishedNumber(book.pages);
   const priceLabel = price === null ? 'Price unavailable' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(price);
 
-  const availableStock = Math.max(0, (publishedNumber(book.stock) ?? 0) - (publishedNumber(book.reservedStock) ?? 0));
+  const availableStock = Math.max(0, publishedNumber(book.stock) ?? 0);
   const isOutOfStock = availableStock <= 0;
   const purchaseUnavailable = !purchaseChecked || isOutOfStock || price === null;
 

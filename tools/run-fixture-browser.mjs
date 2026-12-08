@@ -22,9 +22,9 @@ process.once('SIGINT', () => process.exit(130));
 process.once('SIGTERM', () => process.exit(143));
 try {
   let ready = false;
-  for (let attempt = 0; attempt < 100 && !ready && server.exitCode === null; attempt++) {
-    ready = await fetch(`${site}/robots.txt`, { signal: AbortSignal.timeout(1000) }).then((response) => response.ok).catch(() => false);
-    if (!ready) await new Promise((done) => setTimeout(done, 200));
+  for (let attempt = 0; attempt < 90 && !ready && server.exitCode === null; attempt++) {
+    ready = await fetch(site, { signal: AbortSignal.timeout(4000) }).then((response) => response.ok).catch(() => false);
+    if (!ready) await new Promise((done) => setTimeout(done, 500));
   }
   if (!ready || server.exitCode !== null) throw new Error('The isolated production frontend failed to start.');
   for (const [file, args] of [

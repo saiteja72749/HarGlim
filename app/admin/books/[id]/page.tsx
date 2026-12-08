@@ -9,8 +9,7 @@ import { useRouter, useParams } from "next/navigation";
 import api from "@/lib/api";
 import { uploadImage } from "@/lib/image-upload";
 import { getBookAuthorInfo } from "@/lib/utils";
-import { createAuthorUser } from "@/lib/admin-authors";
-import { accountId, adminUserRecord } from "@/lib/admin-account-api";
+import { createAuthorUser, invitationLabels } from "@/lib/admin-authors";
 import { ArrowLeft, Save, Upload, Plus } from "lucide-react";
 import Link from "@/components/ui/navigation-link";
 import { Button } from "@/components/ui/button";
@@ -36,7 +35,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import toast from "react-hot-toast";
 
-import { createBackendCategory, fetchAllCategories } from "@/lib/categories";
+import { createBackendCategory } from "@/lib/categories";
 import { categoryIsActive, resolveCategoryId } from "@/lib/category-data";
 import { useBookCategories } from "@/hooks/use-book-categories";
 import { isValidEmailAddress, normalizeEmailForStorage } from "@/lib/email";
@@ -295,7 +294,8 @@ export default function EditBookPage() {
       return;
     }
 
-    if (fetchingCategories || categoryError || !resolveCategoryId(categoryOptions, formData.category)) {
+    const resolvedCategoryObjectId = resolveCategoryId(categoryOptions, formData.category);
+    if (fetchingCategories || categoryError || !resolvedCategoryObjectId || !/^[0-9a-f]{24}$/i.test(resolvedCategoryObjectId)) {
       toast.error("Load categories and select a valid book category before saving.");
       return;
     }
@@ -366,8 +366,10 @@ export default function EditBookPage() {
         }
 
         if (!finalAuthorId) {
-          const { data } = await createAuthorUser({ name: targetAuthorDisplayName, email: normalizedAuthorEmail });
-          finalAuthorId = accountId(adminUserRecord(data));
+          const author = await createAuthorUser({ name: targetAuthorDisplayName, email: normalizedAuthorEmail });
+          finalAuthorId = author.id;
+          toast.success(author.reused ? "Existing author selected." : "Author account created.");
+          if (author.invitation) toast(invitationLabels[author.invitation.status]);
         }
       } else {
         // External or Guest author - never call registration to prevent session disruption
@@ -377,12 +379,7 @@ export default function EditBookPage() {
           setLoading(false);
           return;
         }
-        const existingByName = authorsList.find(
-          (a) => a.name?.toLowerCase().trim() === targetAuthorDisplayName.toLowerCase()
-        );
-        if (existingByName && /^[0-9a-fA-F]{24}$/.test(existingByName._id)) {
-          finalAuthorId = existingByName._id;
-        } else if (selectedAuthorId && selectedAuthorName.trim().toLowerCase() === targetAuthorDisplayName.toLowerCase()) {
+        if (selectedAuthorId && selectedAuthorName.trim().toLowerCase() === targetAuthorDisplayName.toLowerCase()) {
           finalAuthorId = selectedAuthorId;
         }
       }
@@ -405,11 +402,6 @@ export default function EditBookPage() {
       // 3. CONSTRUCT STRICT CLEAN JSON PAYLOAD
       const numericPrice = Number(formData.price) || 0;
       const statusValue = formData.status === "Active" ? "published" : formData.status;
-
-      // Resolve category to a valid 24-character ObjectId to prevent Mongoose CastError
-      const resolvedCategoryObjectId = resolveCategoryId(await fetchAllCategories(true), formData.category);
-
-      if (!resolvedCategoryObjectId) throw new Error("The selected category is unavailable. Refresh categories and select again.");
 
       const jsonPayload = {
         title: formData.title.trim(),

@@ -28,6 +28,69 @@ test.beforeEach(({ baseURL }) => {
 
 const config = { currentVersion: "fixture-v2", effectiveAt: "2026-11-26T00:00:00.000Z", enforcementEnabled: true };
 
+test("author applications send one debounced search and use backend pages", async ({ page }) => {
+  await routeFixture(page, "admin", {});
+  const endpoint = "/api/admin/author-applications";
+  const requests: string[] = [];
+  await page.route((url) => url.pathname === endpoint, async (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, OPTIONS" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const url = new URL(route.request().url());
+    requests.push(url.searchParams.toString());
+    const current = url.searchParams.get("page") === "2" ? 2 : 1;
+    return route.fulfill({ headers, json: {
+      success: true,
+      data: [{ _id: 'b'.repeat(24), status: "pending", user: { name: current === 1 ? "First applicant" : "Second applicant", email: "applicant@example.invalid" } }],
+      pagination: { page: current, pages: 2, total: 26, limit: 25 },
+    } });
+  });
+  await page.goto("/admin/author-applications");
+  await expect(page.getByText("First applicant")).toBeVisible();
+  await expect(page.getByText("applicant@example.invalid")).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Second applicant")).toBeVisible();
+  await page.getByRole("textbox", { name: "Search applications" }).pressSequentially("fixture", { delay: 15 });
+  await expect.poll(() => requests.filter((query) => new URLSearchParams(query).has("search"))).toEqual([
+    expect.stringMatching(/page=1.*search=fixture/),
+  ]);
+});
+
+test("a new book author can be selected while the invitation is queued", async ({ page }) => {
+  await routeFixture(page, "admin", {});
+  const id = "b".repeat(24);
+  const author = { _id: id, name: "Queued Author", email: "queued@example.invalid", role: "author", isActive: true };
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS" };
+  let createCount = 0;
+  let reads = 0;
+  await page.route((url) => url.pathname === "/api/admin/users" || url.pathname === `/api/admin/users/${id}`, async (route) => {
+    const method = route.request().method();
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const path = new URL(route.request().url()).pathname;
+    if (method === "POST") {
+      createCount++;
+      return route.fulfill({ status: 201, headers, json: { success: true, data: { ...author, invited: true, emailSent: false, emailDeliveryStatus: "queued" } } });
+    }
+    if (path.endsWith(id)) {
+      reads++;
+      return route.fulfill({ headers, json: { success: true, data: { ...author, invited: true, emailSent: true, emailDeliveryStatus: "delivered" } } });
+    }
+    return route.fulfill({ headers, json: { success: true, data: [] } });
+  });
+  await page.goto("/admin/books/new");
+  await page.getByRole("button", { name: "+ New Author", exact: true }).click();
+  const form = page.getByRole("dialog");
+  await form.locator("#quickAuthorName").fill(author.name);
+  await form.locator("#quickAuthorEmail").fill(author.email);
+  await form.getByRole("button", { name: "Create Author" }).click();
+  await expect(page.getByText("Invitation queued", { exact: true })).toBeVisible();
+  await expect(page.getByText("Queued Author", { exact: true }).first()).toBeVisible();
+  expect(createCount).toBe(1);
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Refresh invitation status" }).click();
+  await expect(page.getByText("Invitation delivered", { exact: true })).toBeVisible();
+  expect(reads).toBe(1);
+});
+
 test("mocked author sees only the configured publishing terms when acceptance is required", async ({ page }) => {
   await routeFixture(page, "author", {
     "/api/publishing-terms": config,

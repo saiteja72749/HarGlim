@@ -36,14 +36,14 @@ function SuccessContent() {
     try {
       if (!/^[a-f0-9]{24}$/i.test(recordId)) throw new Error('An order ID is required.');
       if (!userId) throw new Error('Sign in to view your order.');
-      const orders = await api.get(`/users/${userId}/orders`, { params: { limit: 100 }, cache: 'no-store' });
-      const receipt = extractList<OrderReceipt>(orders.data, 'orders').find((candidate: OrderReceipt) => candidate._id === recordId);
-      if (!receipt?._id || !receipt.orderNumber) throw new Error('Order details are unavailable.');
+      const { data } = await api.get(`/orders/${encodeURIComponent(recordId)}`, { cache: 'no-store' });
+      const receipt: OrderReceipt | undefined = data?.data ?? data;
+      if (receipt?._id !== recordId || !receipt.orderNumber) throw new Error('Order details are unavailable.');
       if (receipt.isPaid) {
         setOrder(receipt);
         return;
       }
-      const payments = await api.get(`/users/${userId}/payments`, { params: { order: recordId, limit: 100 }, cache: 'no-store' });
+      const payments = await api.get(`/users/${userId}/payments`, { params: { order: recordId, limit: 5 }, cache: 'no-store' });
       const payment = extractList(payments.data, 'payments').find((candidate) => getPaymentOrderId(candidate) === recordId);
       setOrder({ ...receipt, payment: payment || receipt.payment });
     } catch { setError(true); setOrder(null); }

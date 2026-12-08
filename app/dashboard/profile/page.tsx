@@ -71,11 +71,10 @@ export default function ProfilePage() {
 
     try {
       const userId = user?._id || user?.id;
-      const [res, ordersRes, addressesRes] = await Promise.allSettled([
+      const [res, statsRes, addressesRes] = await Promise.allSettled([
         // GET /users/me is the documented "current user profile" endpoint.
         api.get("/users/me", { cache: "no-store" }),
-        // Only the count is shown: pagination.total from a 1-item page.
-        api.get(`/users/${userId}/orders`, { params: { limit: 1 } }),
+        userId ? api.get(`/users/${encodeURIComponent(userId)}/stats`, { cache: "no-store" }) : null,
         fetchSavedAddresses(),
       ]);
 
@@ -110,11 +109,9 @@ export default function ProfilePage() {
         }));
       }
 
-      if (ordersRes.status === "fulfilled") {
-        const total = ordersRes.value.data?.pagination?.total;
-        const oData = ordersRes.value.data?.data || ordersRes.value.data;
-        setTotalOrders(typeof total === "number" ? total : typeof oData?.pagination?.total === "number" ? oData.pagination.total : null);
-      }
+      const stats = statsRes.status === "fulfilled" ? statsRes.value?.data : undefined;
+      const total = (stats?.data ?? stats)?.totalOrders;
+      setTotalOrders(typeof total === "number" && Number.isSafeInteger(total) && total >= 0 ? total : null);
     } catch (err) {
       console.warn("Could not fetch remote profile details, using session data:", describeApiError(err));
       setError(true);

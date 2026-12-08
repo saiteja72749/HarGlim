@@ -3,6 +3,7 @@
 import type { OrderRecord, PaymentRecord, InvoiceRecord } from "@/types/commerce-api";
 import { scheduleRequest } from "@/lib/schedule-request";
 import { describeApiError } from "@/lib/api-error";
+import { parseCollectionPage } from "@/lib/catalog-data";
 
 import { onLiveChange } from "@/lib/live-sync";
 import { Suspense, useRef, useState, useEffect, useCallback } from "react";
@@ -177,6 +178,8 @@ function OrdersContent() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
 
   // UTR submission state map per order
   const [utrInputMap, setUtrInputMap] = useState<Record<string, string>>({});
@@ -202,15 +205,29 @@ function OrdersContent() {
     setError(false);
 
     try {
+      if (focusedOrder) {
+        if (!/^[a-f\d]{24}$/i.test(focusedOrder)) throw new Error("Invalid order identifier.");
+        const config = { cache: "no-store" as const, signal: controller.signal };
+        const { data } = await api.get(`/orders/${encodeURIComponent(focusedOrder)}`, config);
+        const order: OrderRecord | undefined = data?.data ?? data;
+        if ((order?._id || order?.id) !== focusedOrder || !order) throw new Error("Order details are unavailable.");
+        const paymentResult = order.isPaid ? null : await api.get(`/users/${userId}/payments`, { ...config, params: { order: focusedOrder, limit: 5 } }).catch(() => null);
+        if (controller.signal.aborted) return;
+        setPaymentsByOrder(indexPaymentsByOrder(extractList<PaymentRecord>(paymentResult?.data, "payments")));
+        setOrders([order]);
+        return;
+      }
       // Backend paginates both lists (default limit 10). Without an explicit limit,
       // shipments for older orders were never returned, so their tracking ID was missing.
       // no-store: tracking is assigned by admin at any time; skip the 30s GET cache.
       const listConfig = { params: { limit: 100 }, cache: "no-store" as const, signal: controller.signal };
-      const ordersRes = await api.get(`/users/${userId}/orders`, listConfig);
+      const ordersRes = await api.get(`/users/${userId}/orders`, { ...listConfig, params: { limit: 20, page } });
       if (controller.signal.aborted) return;
-      const list = extractList<OrderRecord>(ordersRes.data, "orders").sort(
-        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
+      const result = parseCollectionPage<OrderRecord>(ordersRes.data, "orders");
+      const list = result.items;
+      const availablePages = result.pages ?? 1;
+      setPages(availablePages);
+      if (page > availablePages) setPage(availablePages);
       if (!list.length) {
         setPaymentsByOrder(new Map());
         setOrders([]);
@@ -232,7 +249,7 @@ function OrdersContent() {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [userId]);
+  }, [focusedOrder, page, setPage, userId]);
 
   useEffect(() => {
     const cancel = scheduleRequest(fetchOrders);
@@ -1099,6 +1116,11 @@ function OrdersContent() {
           })}
         </div>
       )}
+      {!focusedOrder && pages > 1 && <nav aria-label="Order pages" className="flex flex-wrap items-center justify-center gap-3">
+        <Button variant="outline" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+        <span className="text-sm">Page {page} of {pages}</span>
+        <Button variant="outline" disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+      </nav>}
     </div>
   );
 }

@@ -68,6 +68,7 @@ async function mockReader(page: Page, options: { orderError?: boolean; orderErro
       return json({ status: "VERIFICATION_PENDING" });
     }
     if (pathname.endsWith("/orders")) return json(requests.orders && !options.orderError ? [{ ...order, utr: submitted ? "EXAMPLE-123" : undefined }] : []);
+    if (pathname.endsWith(`/orders/${orderId}`) && method === "GET") return json({ ...order, utr: submitted ? "EXAMPLE-123" : undefined });
     if (pathname.endsWith("/payments") && submitted) return json([{ order: orderId, status: paymentVerified ? "PAYMENT_VERIFIED" : "VERIFICATION_PENDING", amount: 475, utr: "EXAMPLE-123" }]);
     if (pathname.endsWith("/content")) return json({ homeTitle: "You write, we print. You dream, we publish." });
     if (pathname.endsWith("/author-application")) return json(null);

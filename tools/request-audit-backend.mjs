@@ -33,13 +33,20 @@ http.createServer((req, res) => {
   if (path === '/api/authors/' + authorId) return send(200, out({ _id: authorId, name: 'Fixture Author', bio: 'Public profile', email: 'ROLE_ONLY_AUTHOR_FIXTURE' }));
   if (/^\/api\/authors\/[a-f0-9]{24}$/.test(path)) return send(404, { success: false });
   if (path === '/api/admin/dashboard') return send(200, out({ recentOrders: [], recentAuthorApplications: [], operationalCounts: {} }));
+  if (path === '/api/orders/' + orderId && role === 'reader') return send(200, out({ _id: orderId, orderNumber: 'AUDIT-ORDER', isPaid: true, items: [] }));
   if (path === '/api/authors/me/books/' + bookId || path === '/api/admin/books/' + bookId) return send(200, out(book));
   if (path === '/api/books' || path === '/api/admin/books' || path.endsWith('/books')) return send(200, out([book], { ...onePage, total: 1 }));
   if (path === '/api/authors') return send(200, out([{ _id: authorId, name: 'Fixture Author' }], { ...onePage, total: 1 }));
   if (path === '/api/authors/me/payment-details') return send(200, out({ accountNumberMasked: '****1122' }));
   if (path === '/api/stats/public') return send(200, out({ authorsCount: 12 }));
   if (path === '/api/publishing-terms' || path.endsWith('/publishing-terms')) return send(200, out({ enforcementEnabled: false, requiresAcceptance: false }));
-  if (path === '/api/users/' + authorId + '/orders' && searchParams.get('limit') === '100') return send(200, out([{ _id: orderId, orderNumber: 'AUDIT-ORDER', isPaid: true, items: [] }], { ...onePage, total: 1 }));
+  if (path === '/api/users/' + authorId + '/stats') return send(200, out({ totalOrders: 1, wishlistCount: 0, libraryCount: 0 }));
+  if (path === '/api/users/' + authorId + '/orders') {
+    const page = Number(searchParams.get('page') || 1);
+    const limit = Number(searchParams.get('limit') || 20);
+    const orders = page === 1 ? [{ _id: orderId, orderNumber: 'AUDIT-ORDER', isPaid: true, items: [] }] : [];
+    return send(200, out(orders, { page, limit, pages: 1, total: 1 }));
+  }
   if (path === '/health/ready') return send(200, { status: 'READY' });
   return send(200, out([], onePage));
 }).listen(3766, '127.0.0.1', () => console.log('Request-audit fixture backend on 3766'));
